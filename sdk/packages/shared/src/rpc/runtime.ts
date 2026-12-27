@@ -5,6 +5,7 @@ import type {
 	SessionPluginIssue,
 } from "../hub";
 import type {
+	ModelCapability,
 	ModelModality,
 	ModelOperation,
 	ModelOperationMode,
@@ -185,9 +186,25 @@ export interface ProviderModel {
 	supportsAttachments?: boolean;
 	supportsVision?: boolean;
 	supportsReasoning?: boolean;
+	/** Effective capability list (provider defaults overlaid with model overrides). */
+	capabilities?: ModelCapability[];
 	operationModes?: ModelOperationMode[];
 	inputModalities?: ModelModality[];
 	outputModalities?: ModelModality[];
+}
+
+/**
+ * Per-model capability overrides persisted next to a provider's catalog
+ * (`models.json`). Every key is optional: a value overrides the provider-level
+ * defaults for that model, `null` clears the stored override, and an absent
+ * key leaves whatever is stored untouched.
+ */
+export interface ModelCapabilityOverride {
+	/** Absolute capability list for the model; `null` clears it. */
+	capabilities?: ModelCapability[] | null;
+	supportsVision?: boolean | null;
+	supportsAttachments?: boolean | null;
+	supportsReasoning?: boolean | null;
 }
 
 export type ProviderConfigFieldType =
@@ -236,10 +253,23 @@ export interface ProviderListItem {
 	apiKey?: string;
 	oauthAccessTokenPresent?: boolean;
 	baseUrl?: string;
+	/** Endpoint-owned model catalog; absent for bundled-catalog providers. */
+	modelsSourceUrl?: string;
+	/** Request timeout in milliseconds, when one is persisted. */
+	timeoutMs?: number;
+	/** Custom request headers persisted with the provider's credentials. */
+	headers?: Record<string, string>;
 	defaultModelId?: string;
 	protocol?: ProviderProtocol;
 	client?: ProviderClient;
 	capabilities?: ProviderCapability[];
+	/**
+	 * True for providers the user defined (models.json or settings-backed
+	 * custom endpoint) rather than shipped built-ins. Only custom providers
+	 * have an editable catalog: their capabilities and per-model overrides can
+	 * be rewritten without touching generated metadata.
+	 */
+	custom?: boolean;
 	authDescription: string;
 	baseUrlDescription: string;
 	configFields?: ProviderConfigField[];
@@ -425,6 +455,8 @@ export interface AddProviderActionRequest {
 	protocol?: ProviderProtocol;
 	client?: ProviderClient;
 	capabilities?: ProviderCapability[];
+	/** Per-model capability overrides, keyed by model ID. */
+	modelCapabilities?: Record<string, ModelCapabilityOverride>;
 }
 
 export type ProviderSettingsActionRequest =

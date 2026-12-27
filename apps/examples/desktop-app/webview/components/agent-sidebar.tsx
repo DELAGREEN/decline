@@ -95,6 +95,7 @@ import {
 	type SettingsSection,
 } from "@/components/views/settings/sections";
 import { useAccount } from "@/contexts/account-context";
+import { useFeatureFlags } from "@/hooks/use-feature-flags";
 import { useHasConnectedProvider } from "@/hooks/use-has-connected-provider";
 import type {
 	SessionThread,
@@ -202,6 +203,12 @@ function SettingsSectionNavigation({
 	// Voice input only works with a connected model provider, so its section
 	// stays disabled until one is set up (null = catalog still loading).
 	const hasConnectedProvider = useHasConnectedProvider();
+	// The Cline account page belongs to cline.bot; with that provider retired
+	// the row disappears and the group lands on BYOK providers instead.
+	const { capabilities } = useFeatureFlags();
+	const providerSections = capabilities.canUseClineProvider
+		? PROVIDER_SECTIONS
+		: PROVIDER_SECTIONS.filter((section) => section !== "Account");
 	const renderSectionButton = (section: SettingsSection) => {
 		const Icon = SETTINGS_SECTION_ICONS[section];
 		const label = settingsSectionLabel(section);
@@ -254,7 +261,13 @@ function SettingsSectionNavigation({
 						"min-w-0 justify-start",
 						open && "bg-surface-hover-lighter text-sidebar-foreground",
 					)}
-					onClick={() => onSelect(readProviderSectionInUse())}
+					onClick={() =>
+						onSelect(
+							readProviderSectionInUse({
+								canUseClineProvider: capabilities.canUseClineProvider,
+							}),
+						)
+					}
 					title="Provider"
 					type="button"
 					variant="sidebarItem"
@@ -263,7 +276,7 @@ function SettingsSectionNavigation({
 					<span className="truncate">Provider</span>
 				</Button>
 				{open
-					? PROVIDER_SECTIONS.map((section) => (
+					? providerSections.map((section) => (
 							<Button
 								aria-current={activeSection === section ? "page" : undefined}
 								aria-label={PROVIDER_SECTION_LABELS[section]}
@@ -308,12 +321,17 @@ function SettingsSectionNavigation({
 			    reachable. */}
 			{SETTINGS_SECTIONS.filter(
 				(section) => collapsed || section !== "Schedules",
-			).map((section) => {
-				if (collapsed || !isProviderSection(section)) {
-					return renderSectionButton(section);
-				}
-				return section === "Account" ? renderProvidersGroup() : null;
-			})}
+			)
+				.filter(
+					(section) =>
+						capabilities.canUseClineProvider || section !== "Account",
+				)
+				.map((section) => {
+					if (collapsed || !isProviderSection(section)) {
+						return renderSectionButton(section);
+					}
+					return section === "Account" ? renderProvidersGroup() : null;
+				})}
 			{collapsed ? (
 				<>
 					<div className="my-2 h-px w-6 shrink-0 bg-sidebar-border" />
@@ -361,6 +379,10 @@ export function AgentSidebar({
 	const { isMobile, setOpen, setOpenMobile, state } = useSidebar();
 	const isCollapsed = !isMobile && state === "collapsed";
 	const { user, activeOrganization } = useAccount();
+	// The account row opens the Cline account page; with the Cline provider
+	// retired there is nothing behind it, so the footer falls back to the
+	// plain Settings button.
+	const { capabilities } = useFeatureFlags();
 	const { displayName, email } = user || {};
 	const username = displayName?.split(" ")?.[0] || email?.split("@")?.[0];
 	const accountName = username?.trim() || "Cline Desktop";
@@ -1294,7 +1316,7 @@ export function AgentSidebar({
 						isCollapsed ? "px-1.5" : "px-2",
 					)}
 				>
-					{user && !isCollapsed ? (
+					{user && !isCollapsed && capabilities.canUseClineProvider ? (
 						<div className="flex min-w-0 items-center gap-2">
 							<button
 								aria-label="Account settings"

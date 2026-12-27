@@ -46,6 +46,8 @@ import {
 import type { ProviderTokenSource } from "../../types/provider-settings";
 import type { ProviderSettingsManager } from "../storage/provider-settings-manager";
 import {
+	type ModelCapabilityOverride,
+	mergeModelCapabilityOverride,
 	readModelsFile,
 	registerCustomProvider,
 	resolveModelsRegistryPath,
@@ -82,6 +84,8 @@ export interface UpdateLocalProviderRequest {
 	protocol?: ProviderProtocol | null;
 	client?: ProviderClient | null;
 	capabilities?: ProviderCapability[] | null;
+	/** Per-model capability overrides; `null` drops a model's overrides. */
+	modelCapabilities?: Record<string, ModelCapabilityOverride | null>;
 }
 
 export interface DeleteLocalProviderRequest {
@@ -369,18 +373,24 @@ function normalizeHeaders(
 function buildProviderModels(
 	modelIds: string[],
 	existingModels: StoredProviderEntry["models"] = {},
+	modelCapabilities?: Record<string, ModelCapabilityOverride | null>,
 ) {
 	// Provider capabilities are inherited at registration. Persist only model
 	// overrides so refreshing defaults cannot overwrite user customizations.
 	return Object.fromEntries(
-		modelIds.map((id) => [
-			id,
-			{
-				id,
-				name: id,
-				...existingModels[id],
-			},
-		]),
+		modelIds.map((id) => {
+			const existing = existingModels[id];
+			// A requested override is applied to the whole stored entry: its merge
+			// returns the entry with keys removed (a `null` override resets the
+			// model to the provider defaults), and spreading a base entry first
+			// would silently keep the keys that spread no longer carries.
+			const entry =
+				modelCapabilities && Object.hasOwn(modelCapabilities, id)
+					? (mergeModelCapabilityOverride(existing, modelCapabilities[id]) ??
+						{})
+					: existing;
+			return [id, { id, name: id, ...(entry ?? {}) }];
+		}),
 	);
 }
 
@@ -635,7 +645,7 @@ async function addLocalProviderUnlocked(
 			capabilities,
 			modelsSourceUrl: sourceUrl,
 		},
-		models: buildProviderModels(modelIds),
+		models: buildProviderModels(modelIds, {}, request.modelCapabilities),
 		discoveredModelIds: modelIds.filter((id) => !typedModels.includes(id)),
 	};
 	await writeModelsFile(modelsPath, modelsState);
@@ -872,7 +882,11 @@ async function prepareProviderUpdate(
 			capabilities,
 			modelsSourceUrl: nextModelsSourceUrl,
 		},
-		models: buildProviderModels(modelIds, existingEntry.models),
+		models: buildProviderModels(
+			modelIds,
+			existingEntry.models,
+			request.modelCapabilities,
+		),
 		discoveredModelIds: nextModelsSourceUrl
 			? shouldRecomputeModels
 				? modelIds.filter((id) => !explicitModels.includes(id))
@@ -957,6 +971,13 @@ export async function listLocalProviders(
 }> {
 	const state = manager.read();
 	const ids = LlmsModels.getProviderIds();
+	// Custom providers author their capability list in models.json; the live
+	// registry keeps only the runtime subset (vision/streaming are dropped by
+	// toProviderCapabilities), so the settings UI needs the original list to
+	// edit provider-level defaults and per-model inheritance.
+	const customProviderEntries = (
+		await readModelsFile(resolveModelsRegistryPath(manager))
+	).providers;
 
 	// The catalog is built for every provider at startup and must not wait on
 	// the network, so featured tiers come from a synchronous peek (cached live
@@ -989,8 +1010,15 @@ export async function listLocalProviders(
 						: undefined;
 				const persistedSettings = manager.getProviderSettings(id);
 				const name = info?.name ?? titleCaseFromId(id);
+				const custom = !LlmsModels.isBuiltInProviderId(id);
+				// Custom providers report the list the user authored (vision and
+				// streaming included) so settings can edit it and preview what
+				// models inherit; built-ins keep their registry metadata.
+				const authoredCapabilities = custom
+					? customProviderEntries[id]?.provider?.capabilities
+					: undefined;
 				const capabilities = resolveProviderCapabilities(
-					info?.capabilities,
+					authoredCapabilities ?? info?.capabilities,
 					persistedSettings?.capabilities,
 				);
 				const configFields =
@@ -1004,6 +1032,7 @@ export async function listLocalProviders(
 						color: stableColor(id),
 						letter: createLetter(name),
 						enabled: Boolean(directSettings ?? sharedSettings),
+						...(custom ? { custom: true } : {}),
 						// Distinct from `enabled` (any persisted entry, which
 						// migrations and empty saves can create): true only when
 						// the saved settings hold real credentials or a usable
@@ -1024,6 +1053,15 @@ export async function listLocalProviders(
 							? hasOAuthAccessToken(persistedSettings)
 							: undefined,
 						baseUrl: persistedSettings?.baseUrl ?? info?.baseUrl,
+						modelsSourceUrl:
+							customProviderEntries[id]?.provider?.modelsSourceUrl ??
+							info?.modelsSourceUrl,
+						...(persistedSettings?.timeout !== undefined
+							? { timeoutMs: persistedSettings.timeout }
+							: {}),
+						...(persistedSettings?.headers
+							? { headers: persistedSettings.headers }
+							: {}),
 						defaultModelId: info?.defaultModelId,
 						protocol: persistedSettings?.protocol ?? info?.protocol,
 						client: persistedSettings?.client ?? info?.client,

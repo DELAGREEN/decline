@@ -1,13 +1,16 @@
 import type { ProcessContext } from "@/hooks/chat-session/types";
 import { productNameForVersion, STABLE_PRODUCT_NAME } from "@/lib/app-channel";
+import { rebrandText } from "@/lib/brand";
 import { desktopClient, isTauriAvailable } from "@/lib/desktop-client";
 
-export const DEFAULT_DESKTOP_WINDOW_TITLE = STABLE_PRODUCT_NAME;
+// The native title is not part of the DOM pass, so the fork brand is applied
+// here too: the window reads "Decline v0.0.1_pre", not the upstream name.
+export const DEFAULT_DESKTOP_WINDOW_TITLE = rebrandText(STABLE_PRODUCT_NAME);
 
 export function buildDesktopWindowTitle(version: string | undefined): string {
 	const trimmed = version?.trim();
 	return trimmed
-		? `${productNameForVersion(trimmed)} v${trimmed}`
+		? rebrandText(`${productNameForVersion(trimmed)} v${trimmed}`)
 		: DEFAULT_DESKTOP_WINDOW_TITLE;
 }
 

@@ -27,6 +27,12 @@ vi.mock("@/components/import-sessions-dialog", () => ({
 		) : null,
 }));
 
+// The Cline import card has its own suite (cline-import-section.test.tsx);
+// stubbing it keeps these tests observing only the session-import traffic.
+vi.mock("./cline-import-section", () => ({
+	ClineImportSection: () => null,
+}));
+
 function session(tool: string, alreadyImportedSessionId?: string) {
 	return {
 		tool,

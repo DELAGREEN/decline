@@ -1,0 +1,46 @@
+{
+	"$schema": "https://schema.tauri.app/config/2",
+	"productName": "Decline",
+	"version": "0.0.1+pre",
+	"identifier": "bot.decline.app",
+	"mainBinaryName": "decline-app",
+	"app": {
+		"windows": [
+			{
+				"label": "main",
+				"title": "Decline",
+				"width": 1500,
+				"height": 980,
+				"resizable": true,
+				"titleBarStyle": "Overlay",
+				"hiddenTitle": true,
+				"dragDropEnabled": false
+			}
+		]
+	},
+	"bundle": {
+		"shortDescription": "Decline AI coding agent",
+		"longDescription": "Decline is an AI coding agent (fork of Cline). It reads your code, edits files, runs commands, and works through tasks with you in any project on your machine.",
+		"homepage": "https://github.com/DELAGREEN/decline",
+		"externalBin": [
+			"bin/decline-cli"
+		],
+		"linux": {
+			"deb": {
+				"files": {
+					"/usr/share/metainfo": "linux/metainfo/decline"
+				}
+			},
+			"rpm": {
+				"files": {
+					"/usr/share/metainfo": "linux/metainfo/decline"
+				}
+			}
+		}
+	},
+	"plugins": {
+		"updater": {
+			"endpoints": []
+		}
+	}
+}

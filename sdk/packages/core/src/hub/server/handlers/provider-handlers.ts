@@ -12,6 +12,7 @@ import { getProviderAuthHandler } from "../../../auth/provider-auth-registry";
 import { fetchClineRecommendedModels } from "../../../services/llms/cline-recommended-models";
 import { ProviderSettingsSchema } from "../../../services/llms/provider-settings";
 import { clearLegacyProviderCredentials } from "../../../services/providers/legacy-provider-credentials";
+import { ModelCapabilityOverrideSchema } from "../../../services/providers/local-provider-registry";
 import {
 	addLocalProvider,
 	ensureCustomProvidersLoaded,
@@ -94,12 +95,33 @@ const addSchema = z
 		protocol: ProviderProtocolSchema.optional(),
 		client: ProviderClientSchema.optional(),
 		capabilities: z.array(ProviderCapabilitySchema).optional(),
+		modelCapabilities: z
+			.record(z.string(), ModelCapabilityOverrideSchema)
+			.optional(),
 	})
 	.strict();
+/**
+ * Mirrors `UpdateLocalProviderRequest`: `providers.models.update` is also what
+ * the settings panel uses to edit a provider's own definition (name, endpoint,
+ * capabilities, per-model capability overrides), not just its model list.
+ */
 const updateModelsSchema = z
 	.object({
 		providerId,
+		name: z.string().optional(),
+		baseUrl: z.string().optional(),
+		apiKey: z.string().nullable().optional(),
+		headers: z.record(z.string(), z.string()).nullable().optional(),
+		timeoutMs: z.number().nullable().optional(),
 		models: z.array(z.string()).optional(),
+		defaultModelId: z.string().nullable().optional(),
+		modelsSourceUrl: z.string().nullable().optional(),
+		protocol: ProviderProtocolSchema.nullable().optional(),
+		client: ProviderClientSchema.nullable().optional(),
+		capabilities: z.array(ProviderCapabilitySchema).nullable().optional(),
+		modelCapabilities: z
+			.record(z.string(), ModelCapabilityOverrideSchema.nullable())
+			.optional(),
 	})
 	.strict();
 

@@ -12,8 +12,11 @@ import {
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import type { ModelCapabilityOverride } from "@/lib/provider-schema";
 import { cn } from "@/lib/utils";
 import { PageFrame, PageHeader } from "../page-layout";
+import { effectiveModelCapabilities } from "./model-capabilities";
+import { ModelCapabilityChips } from "./model-capability-chips";
 import { ModelIdInput } from "./model-id-input";
 
 const CAPABILITY_OPTIONS = [
@@ -37,6 +40,8 @@ export interface AddProviderPayload {
 	defaultModelId?: string;
 	modelsSourceUrl?: string;
 	capabilities?: Capability[];
+	/** Per-model capability overrides, keyed by model ID. */
+	modelCapabilities?: Record<string, ModelCapabilityOverride>;
 }
 
 interface NewProviderForm {
@@ -50,6 +55,8 @@ interface NewProviderForm {
 	headers: Record<string, string>;
 	timeoutMs: string;
 	capabilities: Capability[];
+	/** Only models the user customized away from the provider defaults. */
+	modelCapabilities: Record<string, ModelCapabilityOverride>;
 }
 
 export function AddProviderContent({
@@ -75,6 +82,7 @@ export function AddProviderContent({
 		headers: {},
 		timeoutMs: "",
 		capabilities: ["streaming", "tools"],
+		modelCapabilities: {},
 	});
 	const [showApiKey, setShowApiKey] = useState(false);
 	const [showAdvanced, setShowAdvanced] = useState(false);
@@ -105,7 +113,26 @@ export function AddProviderContent({
 				defaultModel: !nextModels.includes(prev.defaultModel)
 					? (nextModels[0] ?? "")
 					: prev.defaultModel || nextModels[0] || "",
+				// A removed model must not leave an override behind: the backend
+				// only applies overrides for models the provider keeps.
+				modelCapabilities: Object.fromEntries(
+					Object.entries(prev.modelCapabilities).filter(([modelId]) =>
+						nextModels.includes(modelId),
+					),
+				),
 			};
+		});
+	};
+
+	const setModelCapabilityOverride = (
+		modelId: string,
+		override: ModelCapabilityOverride | null,
+	) => {
+		setForm((prev) => {
+			const modelCapabilities = { ...prev.modelCapabilities };
+			if (override === null) delete modelCapabilities[modelId];
+			else modelCapabilities[modelId] = override;
+			return { ...prev, modelCapabilities };
 		});
 	};
 
@@ -173,6 +200,10 @@ export function AddProviderContent({
 				modelsSourceUrl: form.modelsSourceUrl.trim() || undefined,
 				capabilities:
 					form.capabilities.length > 0 ? form.capabilities : undefined,
+				modelCapabilities:
+					Object.keys(form.modelCapabilities).length > 0
+						? form.modelCapabilities
+						: undefined,
 			});
 		} catch (saveError) {
 			setError(
@@ -275,6 +306,38 @@ export function AddProviderContent({
 					Add at least one model or set a Model Source URL.
 				</p>
 			</div>
+
+			{form.models.length > 0 ? (
+				<div className="rounded-lg border border-border p-5">
+					<Label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+						Model Capabilities
+					</Label>
+					<p className="mb-4 text-xs text-muted-foreground">
+						Every model inherits the provider capabilities above until you
+						override them here. Models on the same endpoint differ — not each of
+						them can read images or think.
+					</p>
+					<div className="flex flex-col gap-3">
+						{form.models.map((model) => (
+							<div className="flex flex-col gap-1.5" key={model}>
+								<span className="truncate font-mono text-xs text-foreground">
+									{model}
+								</span>
+								<ModelCapabilityChips
+									capabilities={effectiveModelCapabilities(
+										form.modelCapabilities[model]?.capabilities ?? undefined,
+										form.capabilities,
+									)}
+									onChange={(override) =>
+										setModelCapabilityOverride(model, override)
+									}
+									providerCapabilities={form.capabilities}
+								/>
+							</div>
+						))}
+					</div>
+				</div>
+			) : null}
 
 			{form.models.length > 1 ? (
 				<div className="rounded-lg border border-border p-5">

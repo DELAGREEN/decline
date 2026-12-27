@@ -757,3 +757,135 @@ describe("ProviderDetailContent audio capabilities", () => {
 		expect(badgeTexts).toEqual(["Recommended", "NEW", "Free"]);
 	});
 });
+
+describe("ProviderDetailContent – custom provider definition", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+
+	const customProvider: Provider = {
+		id: "plusvibeapi",
+		name: "plusvibeapi",
+		models: 2,
+		color: "#000",
+		letter: "PL",
+		enabled: true,
+		custom: true,
+		baseUrl: "https://plusvibeapi.ru/v1",
+		capabilities: ["streaming", "tools", "reasoning", "vision", "prompt-cache"],
+		modelList: [
+			{ id: "deepseek-v4", name: "deepseek-v4" },
+			{
+				id: "image-model",
+				name: "image-model",
+				supportsVision: true,
+				capabilities: ["images", "files"],
+			},
+		],
+	};
+
+	beforeEach(() => {
+		Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+		window.localStorage.clear();
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+	});
+
+	afterEach(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+	});
+
+	async function renderDetail(
+		provider: Provider,
+		onUpdateDefinition: (update: unknown) => void,
+	) {
+		await act(async () => {
+			root.render(
+				<ProviderDetailContent
+					onBack={vi.fn()}
+					onUpdate={vi.fn()}
+					onUpdateDefinition={onUpdateDefinition}
+					provider={provider}
+				/>,
+			);
+		});
+	}
+
+	function buttonByText(label: string): HTMLButtonElement | undefined {
+		return Array.from(container.querySelectorAll("button")).find(
+			(button) => button.textContent?.trim() === label,
+		);
+	}
+
+	it("offers the provider definition fields the Add Provider dialog collects", async () => {
+		await renderDetail(customProvider, vi.fn());
+
+		expect(container.textContent).toContain("Provider Definition");
+		const nameInput = Array.from(container.querySelectorAll("input")).find(
+			(input) => input.value === "plusvibeapi",
+		);
+		expect(nameInput).toBeDefined();
+		// Base URL lives in the definition editor rather than in config rows.
+		const baseUrlInputs = Array.from(
+			container.querySelectorAll<HTMLInputElement>('input[type="url"]'),
+		).filter((input) => input.value === "https://plusvibeapi.ru/v1");
+		expect(baseUrlInputs).toHaveLength(1);
+	});
+
+	it("does not offer the definition editor for built-in providers", async () => {
+		await renderDetail({ ...customProvider, custom: false }, vi.fn());
+
+		expect(container.textContent).not.toContain("Provider Definition");
+	});
+
+	it("edits one model's capabilities without touching its siblings", async () => {
+		const onUpdateDefinition = vi.fn();
+		await renderDetail(customProvider, onUpdateDefinition);
+
+		await act(async () => {
+			container
+				.querySelector<HTMLButtonElement>(
+					'[aria-label="Capabilities for image-model"]',
+				)
+				?.click();
+		});
+		await act(async () => {
+			buttonByText("images")?.click();
+		});
+
+		// The model's own list is submitted whole, and reasoning is denied
+		// explicitly so registration cannot re-add it.
+		expect(onUpdateDefinition).toHaveBeenLastCalledWith({
+			modelCapabilities: {
+				"image-model": { capabilities: ["files"], supportsReasoning: false },
+			},
+		});
+	});
+
+	it("resets a customized model back to the provider defaults", async () => {
+		const onUpdateDefinition = vi.fn();
+		await renderDetail(customProvider, onUpdateDefinition);
+
+		await act(async () => {
+			container
+				.querySelector<HTMLButtonElement>(
+					'[aria-label="Capabilities for image-model"]',
+				)
+				?.click();
+		});
+		expect(container.textContent).toContain("defaults");
+
+		await act(async () => {
+			container
+				.querySelector<HTMLButtonElement>(
+					'[aria-label="Use provider defaults for this model"]',
+				)
+				?.click();
+		});
+
+		expect(onUpdateDefinition).toHaveBeenLastCalledWith({
+			modelCapabilities: { "image-model": null },
+		});
+	});
+});

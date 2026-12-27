@@ -1,4 +1,6 @@
 import type {
+	ModelCapability,
+	ModelCapabilityOverride,
 	ModelModality,
 	ModelOperation,
 	ModelOperationMode,
@@ -29,11 +31,19 @@ export interface ProviderModel {
 	supportsAttachments?: boolean;
 	supportsVision?: boolean;
 	supportsReasoning?: boolean;
+	/** Effective capability list (provider defaults + per-model overrides). */
+	capabilities?: ModelCapability[];
 	inputModalities?: ModelModality[];
 	outputModalities?: ModelModality[];
 }
 
-export type { ModelModality, ModelOperation, ModelOperationMode };
+export type {
+	ModelCapability,
+	ModelCapabilityOverride,
+	ModelModality,
+	ModelOperation,
+	ModelOperationMode,
+};
 
 export type ProviderConfigFieldType =
 	| "text"
@@ -80,10 +90,18 @@ export interface Provider {
 	apiKey?: string;
 	oauthAccessTokenPresent?: boolean;
 	baseUrl?: string;
+	/** Endpoint-owned model catalog, when the provider has one. */
+	modelsSourceUrl?: string;
+	/** Persisted request timeout in milliseconds. */
+	timeoutMs?: number;
+	/** Custom request headers persisted with the provider. */
+	headers?: Record<string, string>;
 	docUrl?: string;
 	docLabel?: string;
 	defaultModelId?: string;
 	capabilities?: string[];
+	/** True for user-defined providers whose catalog this app can rewrite. */
+	custom?: boolean;
 	authDescription?: string;
 	baseUrlDescription?: string;
 	configFields?: ProviderConfigField[];
@@ -95,6 +113,23 @@ export interface ProviderSettingsUpdate {
 	apiKey?: string;
 	baseUrl?: string;
 	configValues?: Record<string, ProviderConfigFieldPrimitive>;
+}
+
+/**
+ * Provider-definition edit submitted through `update_provider_models`. Every
+ * field is optional, `null` clears the stored value and an absent key leaves
+ * it untouched — mirrors `HubProviderModelsUpdateInput` in the SDK.
+ */
+export interface ProviderDefinitionUpdate {
+	name?: string;
+	baseUrl?: string;
+	headers?: Record<string, string> | null;
+	timeoutMs?: number | null;
+	models?: string[];
+	defaultModelId?: string | null;
+	modelsSourceUrl?: string | null;
+	capabilities?: string[] | null;
+	modelCapabilities?: Record<string, ModelCapabilityOverride | null>;
 }
 
 export interface ProviderCatalogResponse {

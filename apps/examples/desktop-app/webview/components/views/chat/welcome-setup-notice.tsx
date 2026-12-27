@@ -2,6 +2,7 @@
 
 import { Cable } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useFeatureFlags } from "@/hooks/use-feature-flags";
 
 /**
  * Shown on the welcome screen when no model provider has credentials yet.
@@ -15,6 +16,8 @@ export function WelcomeSetupNotice({
 	onOpenSetup: () => void;
 	onOpenModelSettings: () => void;
 }) {
+	// With the Cline provider retired there is no sign-in path to advertise.
+	const { capabilities } = useFeatureFlags();
 	return (
 		// <output> carries an implicit "status" role, announcing the notice to
 		// assistive tech when it appears.
@@ -28,7 +31,9 @@ export function WelcomeSetupNotice({
 						Connect a model to start building
 					</p>
 					<p className="mt-0.5 text-[13px] text-muted-foreground">
-						Sign in with Cline or add an API key — it takes under a minute.
+						{capabilities.canUseClineProvider
+							? "Sign in with Cline or add an API key — it takes under a minute."
+							: "Add an API key or connect a local model — it takes under a minute."}
 					</p>
 				</div>
 			</div>

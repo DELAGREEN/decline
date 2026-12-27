@@ -66,6 +66,7 @@ import {
 	disposeDesktopFeatureFlagsService,
 	getDesktopFeatureFlagsContext,
 	getDesktopFeatureFlagsService,
+	readClineProviderStageOverride,
 	refreshDesktopFeatureFlags,
 	resetDesktopFeatureFlagsForTesting,
 	setDesktopFeatureFlagsAccountContext,
@@ -87,6 +88,7 @@ beforeEach(() => {
 	resetDesktopFeatureFlagsForTesting();
 	delete process.env.IS_TEST;
 	delete process.env.E2E_TEST;
+	delete process.env.CLINE_PROVIDER_STAGE;
 	// Account context persists under the data dir; sandbox it per test.
 	tempDataDir = mkdtempSync(join(tmpdir(), "desktop-ff-test-"));
 	process.env.CLINE_DATA_DIR = tempDataDir;
@@ -375,6 +377,36 @@ describe("Cline provider stage", () => {
 			buildFeatureFlagsSnapshot(getDesktopFeatureFlagsService())
 				.clineProviderStage,
 		).toEqual({ stage: "warning", announcement: { title: "Heads up" } });
+	});
+
+	it("pins the stage from CLINE_PROVIDER_STAGE over the remote flag", () => {
+		mocks.getCacheSnapshot.mockReturnValue({
+			flagsPayload: {
+				featureFlags: { "code-cline-provider-stage": "warning" },
+			},
+		});
+		process.env.CLINE_PROVIDER_STAGE = "removed";
+		expect(
+			buildFeatureFlagsSnapshot(getDesktopFeatureFlagsService())
+				.clineProviderStage,
+		).toEqual({ stage: "removed" });
+
+		// An unknown value falls back to the flag instead of pinning garbage.
+		process.env.CLINE_PROVIDER_STAGE = "bogus";
+		expect(
+			buildFeatureFlagsSnapshot(getDesktopFeatureFlagsService())
+				.clineProviderStage,
+		).toEqual({ stage: "warning" });
+	});
+
+	it("accepts only known stage names from the environment", () => {
+		expect(
+			readClineProviderStageOverride({ CLINE_PROVIDER_STAGE: " Removed " }),
+		).toEqual({ stage: "removed" });
+		expect(
+			readClineProviderStageOverride({ CLINE_PROVIDER_STAGE: "nope" }),
+		).toBeUndefined();
+		expect(readClineProviderStageOverride({})).toBeUndefined();
 	});
 });
 

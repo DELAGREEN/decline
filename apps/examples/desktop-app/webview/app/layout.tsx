@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { DesktopErrorTelemetry } from "@/components/desktop-error-telemetry";
+import { LocaleSync } from "@/components/locale-sync";
 import { NativeShell } from "@/components/native-shell";
 import { Toaster } from "@/components/ui/toaster";
 import { APP_FONT_SIZE_BOOTSTRAP_SCRIPT } from "@/lib/app-font-size";
@@ -7,8 +8,8 @@ import { HUB_THEME_BOOTSTRAP_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-	title: "Cline",
-	description: "Build software with Cline.",
+	title: "Decline",
+	description: "Build software with Decline.",
 	icons: {
 		icon: [
 			{
@@ -57,6 +58,7 @@ export default function RootLayout({
 			<body className="h-full min-h-screen font-sans antialiased">
 				<DesktopErrorTelemetry />
 				<NativeShell />
+				<LocaleSync />
 				{children}
 				<Toaster />
 			</body>

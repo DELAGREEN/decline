@@ -28,7 +28,11 @@ import {
 const APP_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const BIN_DIR = "src-tauri/bin";
-export const DESKTOP_CLI_NAME = "cline-cli";
+// Side-by-side channels (tauri.decline.conf.json) bundle the CLI under their
+// own name so their package never installs over /usr/bin/cline-cli of another
+// channel; main.rs reads the same env at compile time to resolve it back.
+export const DESKTOP_CLI_NAME =
+	process.env.CLINE_DESKTOP_CLI_NAME?.trim() || "cline-cli";
 export const DESKTOP_BACKEND_BUNDLE = `${BIN_DIR}/desktop-backend/index.js`;
 export const REMOTE_CLI_DIR = `${BIN_DIR}/remote-helpers`;
 

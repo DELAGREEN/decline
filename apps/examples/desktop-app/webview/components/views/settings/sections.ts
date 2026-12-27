@@ -46,13 +46,17 @@ export function isProviderSection(
 }
 
 /** The Providers sub-page that manages the chat's current provider. */
-export function readProviderSectionInUse(): ProviderSection {
+export function readProviderSectionInUse(
+	options: { canUseClineProvider?: boolean } = {},
+): ProviderSection {
+	const canUseClineProvider = options.canUseClineProvider ?? true;
 	const provider = normalizeProviderId(
 		readModelSelectionStorageFromWindow().lastProvider,
 	);
 	// Without a saved choice the chat uses the default Cline provider.
 	if (!provider || provider === "cline" || provider === "cline-pass") {
-		return "Account";
+		// With the Cline account page retired, BYOK providers are the landing.
+		return canUseClineProvider ? "Account" : "Providers";
 	}
 	return isLocalRuntime(provider) ? "Local Models" : "Providers";
 }

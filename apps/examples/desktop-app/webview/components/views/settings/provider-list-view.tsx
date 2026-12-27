@@ -22,6 +22,7 @@ import {
 	PlusCircle,
 	RefreshCw,
 	Search,
+	SlidersHorizontal,
 	Star,
 	X,
 } from "lucide-react";
@@ -44,12 +45,16 @@ import type {
 	Provider,
 	ProviderConfigField,
 	ProviderConfigFieldPrimitive,
+	ProviderDefinitionUpdate,
 	ProviderModel,
 	ProviderSettingsUpdate,
 } from "@/lib/provider-schema";
 import { cn } from "@/lib/utils";
 import { AudioModelBadges } from "./audio-model-badges";
 import { InUseBadge } from "./in-use-badge";
+import { effectiveModelCapabilities } from "./model-capabilities";
+import { ModelCapabilityChips } from "./model-capability-chips";
+import { ProviderDefinitionEditor } from "./provider-definition-editor";
 
 // Inputs nested inside a composed bordered box (icon + input + buttons in
 // one rounded frame) must strip the Input component's own chrome — border,
@@ -576,6 +581,7 @@ export function ProviderDetailContent({
 	provider,
 	onBack,
 	onUpdate,
+	onUpdateDefinition,
 	onLoadModels,
 	onUpdateModels,
 	modelsLoading = false,
@@ -589,6 +595,8 @@ export function ProviderDetailContent({
 	provider: Provider;
 	onBack: () => void;
 	onUpdate: (updates: ProviderSettingsUpdate) => void;
+	/** Definition/capability edits; only used for user-defined providers. */
+	onUpdateDefinition?: (update: ProviderDefinitionUpdate) => void;
 	onLoadModels?: () => void;
 	onUpdateModels?: (models: string[]) => void;
 	modelsLoading?: boolean;
@@ -605,6 +613,10 @@ export function ProviderDetailContent({
 		Record<string, ProviderConfigFieldPrimitive>
 	>(() => getInitialConfigValues(provider));
 	const [manualKeyExpanded, setManualKeyExpanded] = useState(false);
+	/** Model whose per-model capability editor is open, if any. */
+	const [capabilityEditorModelId, setCapabilityEditorModelId] = useState<
+		string | null
+	>(null);
 	const [modelSearchState, setModelSearchState] = useState<{
 		providerId: string;
 		value: string;
@@ -622,7 +634,13 @@ export function ProviderDetailContent({
 
 	const authKind = getProviderAuthKind(provider);
 	const connected = isProviderConnected(provider);
-	const configFields = provider.configFields ?? [];
+	// User-defined providers own their definition (name, endpoint, source URL,
+	// capabilities) in the definition editor, so base URL moves out of the
+	// config rows — hiding two editors for one value invites stale writes.
+	const showDefinitionEditor = Boolean(provider.custom && onUpdateDefinition);
+	const configFields = (provider.configFields ?? []).filter(
+		(field) => !(showDefinitionEditor && field.path === "baseUrl"),
+	);
 	const apiKeyField = configFields.find((field) => field.path === "apiKey");
 	const apiKeyValue = fieldValueToString(localConfigValues.apiKey);
 	// The catalog's modelList is fetched without the recommended-feed overlay
@@ -809,6 +827,19 @@ export function ProviderDetailContent({
 	};
 
 	const oauthConnected = Boolean(provider.oauthAccessTokenPresent);
+
+	const definitionSection = showDefinitionEditor ? (
+		<section className={cn("mb-8", isPanel ? "max-w-none" : "max-w-344")}>
+			<h2 className="mb-4 text-lg font-medium text-muted-foreground">
+				Provider Definition
+			</h2>
+			<ProviderDefinitionEditor
+				disabled={modelsLoading}
+				onUpdate={(update) => onUpdateDefinition?.(update)}
+				provider={provider}
+			/>
+		</section>
+	) : null;
 
 	const connectionSection =
 		authKind === "oauth" ? (
@@ -1006,6 +1037,7 @@ export function ProviderDetailContent({
 					) : null}
 				</div>
 
+				{definitionSection}
 				{connectionSection}
 			</div>
 
@@ -1112,121 +1144,165 @@ export function ProviderDetailContent({
 								// biome-ignore lint/a11y/noNoninteractiveTabindex: Allow keyboard scrolling of the model list.
 								tabIndex={0}
 							>
-								{filteredModelList.map((model) => (
-									<div
-										className="group flex min-h-16 items-center gap-3 border-b px-4 py-3 hover:bg-surface-hover-lighter"
-										key={model.id}
-									>
-										<div className="min-w-0 flex-1 font-mono">
-											<div className="flex min-w-0 items-center gap-1.5 px-1 text-sm text-foreground">
-												<span className="truncate">{model.name}</span>
-												{featuredBadges(model).map((badge) => (
-													<span
-														className="inline-flex shrink-0 items-center rounded bg-surface-hover px-1 py-px font-sans text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground"
-														key={badge}
+								{filteredModelList.map((model) => {
+									const capabilityEditorOpen =
+										capabilityEditorModelId === model.id;
+									return (
+										<div className="border-b" key={model.id}>
+											<div className="group flex min-h-16 items-center gap-3 px-4 py-3 hover:bg-surface-hover-lighter">
+												<div className="min-w-0 flex-1 font-mono">
+													<div className="flex min-w-0 items-center gap-1.5 px-1 text-sm text-foreground">
+														<span className="truncate">{model.name}</span>
+														{featuredBadges(model).map((badge) => (
+															<span
+																className="inline-flex shrink-0 items-center rounded bg-surface-hover px-1 py-px font-sans text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground"
+																key={badge}
+															>
+																{badge}
+															</span>
+														))}
+														{/* Capability icons */}
+														{model.supportsAttachments && (
+															<span
+																aria-label="File support"
+																role="img"
+																title="File support"
+															>
+																<FileIcon
+																	aria-hidden="true"
+																	className="h-3.5 w-3.5 text-muted-foreground"
+																/>
+															</span>
+														)}
+														{model.supportsVision && (
+															<span
+																aria-label="Image support"
+																role="img"
+																title="Image support"
+															>
+																<ImageIcon
+																	aria-hidden="true"
+																	className="h-3.5 w-3.5 text-muted-foreground"
+																/>
+															</span>
+														)}
+														<AudioModelBadges model={model} />
+														{supportsAudio(model) &&
+															model.operation !== "transcription" &&
+															model.operation !== "realtime" && (
+																<span
+																	aria-label="Audio support"
+																	role="img"
+																	title="Audio support"
+																>
+																	<Mic
+																		aria-hidden="true"
+																		className="h-3.5 w-3.5 text-muted-foreground"
+																	/>
+																</span>
+															)}
+														{model.supportsReasoning && (
+															<span
+																aria-label="Reasoning support"
+																role="img"
+																title="Reasoning support"
+															>
+																<Brain
+																	aria-hidden="true"
+																	className="h-3.5 w-3.5 text-muted-foreground"
+																/>
+															</span>
+														)}
+													</div>
+													{model.description ? (
+														<p className="mt-0.5 truncate px-1 font-sans text-xs text-muted-foreground">
+															{model.description}
+														</p>
+													) : null}
+													<button
+														aria-label={`Copy model ID ${model.id}`}
+														className="mt-1 flex max-w-full items-center gap-1.5 px-1 text-left text-xs text-muted-foreground  hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+														onClick={() => copyModelId(model.id)}
+														title="Copy model ID"
+														type="button"
 													>
-														{badge}
-													</span>
-												))}
-												{/* Capability icons */}
-												{model.supportsAttachments && (
-													<span
-														aria-label="File support"
-														role="img"
-														title="File support"
-													>
-														<FileIcon
-															aria-hidden="true"
-															className="h-3.5 w-3.5 text-muted-foreground"
-														/>
-													</span>
-												)}
-												{model.supportsVision && (
-													<span
-														aria-label="Image support"
-														role="img"
-														title="Image support"
-													>
-														<ImageIcon
-															aria-hidden="true"
-															className="h-3.5 w-3.5 text-muted-foreground"
-														/>
-													</span>
-												)}
-												<AudioModelBadges model={model} />
-												{supportsAudio(model) &&
-													model.operation !== "transcription" &&
-													model.operation !== "realtime" && (
-														<span
-															aria-label="Audio support"
-															role="img"
-															title="Audio support"
-														>
-															<Mic
-																aria-hidden="true"
-																className="h-3.5 w-3.5 text-muted-foreground"
-															/>
-														</span>
-													)}
-												{model.supportsReasoning && (
-													<span
-														aria-label="Reasoning support"
-														role="img"
-														title="Reasoning support"
-													>
-														<Brain
-															aria-hidden="true"
-															className="h-3.5 w-3.5 text-muted-foreground"
-														/>
-													</span>
-												)}
-											</div>
-											{model.description ? (
-												<p className="mt-0.5 truncate px-1 font-sans text-xs text-muted-foreground">
-													{model.description}
-												</p>
-											) : null}
-											<button
-												aria-label={`Copy model ID ${model.id}`}
-												className="mt-1 flex max-w-full items-center gap-1.5 px-1 text-left text-xs text-muted-foreground  hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-												onClick={() => copyModelId(model.id)}
-												title="Copy model ID"
-												type="button"
-											>
-												<span className="min-w-0 truncate">{model.id}</span>
-												<Copy className="size-3 shrink-0" />
-												{copiedModelId === model.id ? (
-													<span className="shrink-0 text-foreground">
-														Copied
-													</span>
-												) : null}
-											</button>
-										</div>
+														<span className="min-w-0 truncate">{model.id}</span>
+														<Copy className="size-3 shrink-0" />
+														{copiedModelId === model.id ? (
+															<span className="shrink-0 text-foreground">
+																Copied
+															</span>
+														) : null}
+													</button>
+												</div>
 
-										<Button
-											aria-label={
-												favoriteModelIds.has(model.id)
-													? `Unfavorite ${model.name}`
-													: `Favorite ${model.name}`
-											}
-											className={cn(
-												"ml-auto shrink-0 rounded-md p-1.5 transition-colors hover:bg-surface-hover hover:text-foreground",
-												favoriteModelIds.has(model.id)
-													? "text-amber-400"
-													: "text-muted-foreground",
-											)}
-											onClick={() => toggleFavoriteModel(model.id)}
-											variant="ghost"
-										>
-											<Star
-												className={cn(
-													"size-4",
-													favoriteModelIds.has(model.id) && "fill-current",
-												)}
-											/>
-										</Button>
-									</div>
-								))}
+												<Button
+													aria-label={
+														favoriteModelIds.has(model.id)
+															? `Unfavorite ${model.name}`
+															: `Favorite ${model.name}`
+													}
+													className={cn(
+														"ml-auto shrink-0 rounded-md p-1.5 transition-colors hover:bg-surface-hover hover:text-foreground",
+														favoriteModelIds.has(model.id)
+															? "text-amber-400"
+															: "text-muted-foreground",
+													)}
+													onClick={() => toggleFavoriteModel(model.id)}
+													variant="ghost"
+												>
+													<Star
+														className={cn(
+															"size-4",
+															favoriteModelIds.has(model.id) && "fill-current",
+														)}
+													/>
+												</Button>
+												{showDefinitionEditor ? (
+													<Button
+														aria-expanded={capabilityEditorOpen}
+														aria-label={`Capabilities for ${model.name}`}
+														className={cn(
+															"shrink-0 rounded-md p-1.5 transition-colors hover:bg-surface-hover hover:text-foreground",
+															capabilityEditorOpen
+																? "text-foreground"
+																: "text-muted-foreground",
+														)}
+														onClick={() =>
+															setCapabilityEditorModelId((current) =>
+																current === model.id ? null : model.id,
+															)
+														}
+														title="Model capabilities"
+														type="button"
+														variant="ghost"
+													>
+														<SlidersHorizontal
+															aria-hidden="true"
+															className="size-4"
+														/>
+													</Button>
+												) : null}
+											</div>
+											{capabilityEditorOpen ? (
+												<div className="flex flex-col gap-1.5 px-4 pb-3">
+													<ModelCapabilityChips
+														capabilities={effectiveModelCapabilities(
+															model.capabilities,
+															provider.capabilities,
+														)}
+														onChange={(override) =>
+															onUpdateDefinition?.({
+																modelCapabilities: { [model.id]: override },
+															})
+														}
+														providerCapabilities={provider.capabilities}
+													/>
+												</div>
+											) : null}
+										</div>
+									);
+								})}
 							</section>
 						) : (
 							<div className="rounded-lg border border-border px-4 py-8 text-center">

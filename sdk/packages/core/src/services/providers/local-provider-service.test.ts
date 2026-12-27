@@ -22,6 +22,7 @@ import {
 	registerCustomProvider,
 	resolveModelsRegistryPath,
 	toProviderModel,
+	writeModelsFile,
 } from "./local-provider-registry";
 import {
 	addLocalProvider,
@@ -1553,6 +1554,53 @@ describe("addLocalProvider – capabilities", () => {
 		expect(models[0].supportsReasoning).toBeFalsy();
 	});
 
+	it("applies per-model capability overrides over the provider defaults", async () => {
+		await addLocalProvider(manager, {
+			providerId: "mixed-provider",
+			name: "Mixed",
+			baseUrl: "https://example.invalid/v1",
+			models: ["inherits-model", "text-only-model"],
+			capabilities: [
+				"streaming",
+				"tools",
+				"reasoning",
+				"vision",
+				"prompt-cache",
+			],
+			modelCapabilities: {
+				"text-only-model": {
+					capabilities: ["files", "streaming", "prompt-cache"],
+					supportsReasoning: false,
+				},
+			},
+		});
+
+		const { models } = await getLocalProviderModels("mixed-provider");
+		const inherited = models.find((model) => model.id === "inherits-model");
+		const textOnly = models.find((model) => model.id === "text-only-model");
+
+		// Untouched models keep inheriting the provider list (vision means
+		// images + files, see toModelCapabilities).
+		expect(inherited).toMatchObject({
+			supportsVision: true,
+			supportsAttachments: true,
+			supportsReasoning: true,
+		});
+
+		// A model's own list replaces the inherited one, and an explicit
+		// reasoning denial survives registration re-adding language defaults.
+		expect(textOnly).toMatchObject({
+			supportsVision: false,
+			supportsAttachments: true,
+			supportsReasoning: false,
+		});
+		expect(textOnly?.capabilities).toEqual(
+			expect.arrayContaining(["files", "streaming", "prompt-cache", "tools"]),
+		);
+		expect(textOnly?.capabilities).not.toContain("images");
+		expect(textOnly?.capabilities).not.toContain("reasoning");
+	});
+
 	it("uses LiteLLM private models as the authoritative provider model listing when auth is configured", async () => {
 		manager.saveProviderSettings(
 			{
@@ -2558,6 +2606,84 @@ describe("updateLocalProvider", () => {
 		).toBe(true);
 	});
 
+	it("applies per-model capability overrides and keeps catalog data intact", async () => {
+		// Catalog metadata written by discovery must survive a capability edit.
+		const modelsPath = resolveModelsRegistryPath(manager);
+		const state = await readModelsFile(modelsPath);
+		state.providers["editable-provider"].models = {
+			"model-a": { id: "model-a", name: "Model A", contextWindow: 200_000 },
+			"model-b": { id: "model-b", name: "Model B" },
+		};
+		await writeModelsFile(modelsPath, state);
+
+		await updateLocalProvider(manager, {
+			providerId: "editable-provider",
+			capabilities: ["vision", "reasoning"],
+			modelCapabilities: {
+				"model-a": {
+					capabilities: ["streaming", "prompt-cache"],
+					supportsReasoning: false,
+				},
+			},
+		});
+
+		const { models } = await getLocalProviderModels("editable-provider");
+		const overridden = models.find((model) => model.id === "model-a");
+		const inherited = models.find((model) => model.id === "model-b");
+
+		expect(overridden).toMatchObject({
+			contextWindow: 200_000,
+			supportsVision: false,
+			supportsAttachments: false,
+			supportsReasoning: false,
+		});
+		expect(overridden?.capabilities).not.toContain("images");
+		// The provider list is still what untouched models inherit.
+		expect(inherited).toMatchObject({
+			supportsVision: true,
+			supportsAttachments: true,
+			supportsReasoning: true,
+		});
+
+		const persisted = await readModelsFile(modelsPath);
+		expect(
+			persisted.providers["editable-provider"].provider?.capabilities,
+		).toEqual(["vision", "reasoning"]);
+	});
+
+	it("clears a model's overrides when they are sent as null", async () => {
+		await updateLocalProvider(manager, {
+			providerId: "editable-provider",
+			capabilities: ["vision"],
+			modelCapabilities: {
+				"model-a": { capabilities: ["streaming"], supportsReasoning: false },
+			},
+		});
+
+		let { models } = await getLocalProviderModels("editable-provider");
+		expect(models.find((model) => model.id === "model-a")).toMatchObject({
+			supportsVision: false,
+			supportsReasoning: false,
+		});
+
+		await updateLocalProvider(manager, {
+			providerId: "editable-provider",
+			modelCapabilities: { "model-a": null },
+		});
+
+		({ models } = await getLocalProviderModels("editable-provider"));
+		expect(models.find((model) => model.id === "model-a")).toMatchObject({
+			supportsVision: true,
+			supportsAttachments: true,
+			supportsReasoning: true,
+		});
+
+		const persisted = await readModelsFile(resolveModelsRegistryPath(manager));
+		const entry = persisted.providers["editable-provider"].models?.["model-a"];
+		expect(entry?.capabilities).toBeUndefined();
+		expect(entry?.supportsReasoning).toBeUndefined();
+	});
+
 	it("inherits changed provider capabilities while preserving model overrides", async () => {
 		const modelsPath = resolveModelsRegistryPath(manager);
 		const state = await readModelsFile(modelsPath);
@@ -3093,9 +3219,9 @@ describe("listLocalProviders", () => {
 		);
 
 		expect(openai?.modelList?.length).toBeGreaterThan(0);
-		expect(
-			openai?.modelList?.some((model) => model.id === "gpt-5.5"),
-		).toBe(true);
+		expect(openai?.modelList?.some((model) => model.id === "gpt-5.5")).toBe(
+			true,
+		);
 	});
 
 	it("exposes provider-specific config fields for Vertex", async () => {

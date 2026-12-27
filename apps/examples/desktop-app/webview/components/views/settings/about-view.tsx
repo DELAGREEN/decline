@@ -20,6 +20,7 @@ import {
 } from "@/hooks/use-app-update";
 import { useFeatureFlags } from "@/hooks/use-feature-flags";
 import { isBetaVersion, productNameForVersion } from "@/lib/app-channel";
+import { displayVersion } from "@/lib/brand";
 import {
 	CHANGELOG_URL_ON_GITHUB,
 	type ChangelogRelease,
@@ -259,7 +260,7 @@ export function AboutContent({
 					<span className="flex items-center gap-2">
 						{appVersion ? (
 							<span className="font-mono text-base text-muted-foreground">
-								v{appVersion}
+								v{displayVersion(appVersion)}
 							</span>
 						) : null}
 						{isBetaVersion(appVersion) ? (

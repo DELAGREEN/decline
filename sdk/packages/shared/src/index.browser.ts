@@ -414,6 +414,7 @@ export type {
 	EnterpriseSyncResponse,
 	GetProviderModelsActionRequest,
 	ListProvidersActionRequest,
+	ModelCapabilityOverride,
 	ProviderActionRequest,
 	ProviderCapability,
 	ProviderCatalogResponse,

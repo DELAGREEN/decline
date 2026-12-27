@@ -71,6 +71,68 @@ export const StoredModelEntrySchema = z
 
 export type StoredModelEntry = z.infer<typeof StoredModelEntrySchema>;
 
+/**
+ * Per-model capability overrides as submitted by clients: every key is
+ * optional, `null` clears the stored value and an absent key leaves it as is.
+ * Mirrors `ModelCapabilityOverride` in `@cline/shared`.
+ */
+export const ModelCapabilityOverrideSchema = z.object({
+	capabilities: z.array(ModelCapabilitySchema).nullable().optional(),
+	supportsVision: z.boolean().nullable().optional(),
+	supportsAttachments: z.boolean().nullable().optional(),
+	supportsReasoning: z.boolean().nullable().optional(),
+});
+
+export type ModelCapabilityOverride = z.infer<
+	typeof ModelCapabilityOverrideSchema
+>;
+
+/**
+ * Applies one client-supplied override to a stored model entry.
+ *
+ * `null` drops every capability override so the model falls back to the
+ * provider-level defaults again, while `undefined`/absent keys keep whatever
+ * is already persisted. Non-capability catalog data (pricing, context window,
+ * …) is never touched.
+ */
+export function mergeModelCapabilityOverride(
+	entry: StoredModelEntry | undefined,
+	override: ModelCapabilityOverride | null | undefined,
+): StoredModelEntry | undefined {
+	if (override === undefined) {
+		return entry;
+	}
+	const next: StoredModelEntry = { ...(entry ?? {}) };
+	if (override === null) {
+		delete next.capabilities;
+		delete next.supportsVision;
+		delete next.supportsAttachments;
+		delete next.supportsReasoning;
+		return next;
+	}
+	// An empty capability list carries no signal (`declaredCapability` in this
+	// module), so it clears the override instead of persisting a list that
+	// would read as "supports nothing".
+	if (override.capabilities !== undefined) {
+		const capabilities = override.capabilities
+			? [...new Set(override.capabilities)]
+			: [];
+		if (capabilities.length > 0) next.capabilities = capabilities;
+		else delete next.capabilities;
+	}
+	for (const field of [
+		"supportsVision",
+		"supportsAttachments",
+		"supportsReasoning",
+	] as const) {
+		const value = override[field];
+		if (value === undefined) continue;
+		if (value === null) delete next[field];
+		else next[field] = value;
+	}
+	return next;
+}
+
 export const StoredProviderMetadataSchema = z
 	.object({
 		name: z.string(),
@@ -275,6 +337,12 @@ export function toProviderModel(
 			info.thinkingConfig != null
 				? true
 				: declaredCapability(info.capabilities, "reasoning"),
+		// Effective list (provider defaults + model overrides), so settings
+		// UIs can edit every capability a model declares, not just the three
+		// projections above.
+		...(info.capabilities !== undefined
+			? { capabilities: [...info.capabilities] }
+			: {}),
 		operationModes: info.operationModes,
 		inputModalities: info.modalities?.input,
 		outputModalities: info.modalities?.output,

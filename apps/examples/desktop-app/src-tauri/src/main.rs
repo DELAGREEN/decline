@@ -101,6 +101,57 @@ struct AppContext {
     launch_cwd: String,
     workspace_root: String,
     resource_dir: PathBuf,
+    /// Per-profile data directory handed to the bundled CLI and every child it
+    /// spawns as `CLINE_DIR`; `None` keeps the shared `~/.cline` default.
+    data_dir: Option<PathBuf>,
+    /// Per-profile Hub port handed to the bundled CLI as `CLINE_HUB_PORT`;
+    /// `None` keeps the default 25463 endpoint.
+    hub_port: Option<u16>,
+    /// Per-profile Cline provider stage handed to the sidecar as
+    /// `CLINE_PROVIDER_STAGE`; `None` leaves the remote flag in charge.
+    cline_provider_stage: Option<&'static str>,
+}
+
+/// Product name of the side-by-side fork channel; see
+/// `tauri.decline.conf.json`. Every other channel name keeps upstream
+/// behaviour (the shared `~/.cline` directory).
+const SIDE_BY_SIDE_PRODUCT_NAME: &str = "Decline";
+/// Data directory for that channel. It must not be `~/.cline`: the official
+/// install owns that directory together with its managed Hub daemon (lock
+/// records, auth token, event logs), and two channels sharing them would fight
+/// over which Hub binary runs. Settings and history come over through the
+/// explicit `import_from_cline` copy instead.
+const SIDE_BY_SIDE_DATA_DIR_NAME: &str = ".decline";
+
+/// Resolves the `CLINE_DIR` override for a side-by-side channel.
+fn profile_data_dir(product_name: Option<&str>, home_dir: Option<PathBuf>) -> Option<PathBuf> {
+    if product_name != Some(SIDE_BY_SIDE_PRODUCT_NAME) {
+        return None;
+    }
+    home_dir.map(|home| home.join(SIDE_BY_SIDE_DATA_DIR_NAME))
+}
+
+/// Hub port for the side-by-side channel. The official install owns the
+/// default 25463 endpoint: a `hub ensure` probing it would either attach to
+/// Cline's daemon (which runs upstream code, without this fork's commands) or
+/// fail because its discovery record lives in another data directory. Giving
+/// the channel its own port makes its CLI start a private daemon instead.
+const SIDE_BY_SIDE_HUB_PORT: u16 = 25464;
+
+fn profile_hub_port(product_name: Option<&str>) -> Option<u16> {
+    (product_name == Some(SIDE_BY_SIDE_PRODUCT_NAME)).then_some(SIDE_BY_SIDE_HUB_PORT)
+}
+
+/// Cline provider stage pinned for the side-by-side channel. The stage gates
+/// the Cline provider, account, purchases, cloud sessions and connectors (see
+/// `clineProviderCapabilities`); `removed` retires everything bound to
+/// cline.bot, which a fork shipped without that service wants from the first
+/// launch instead of waiting for the remote flag.
+const SIDE_BY_SIDE_CLINE_PROVIDER_STAGE: &str = "removed";
+
+fn profile_cline_provider_stage(product_name: Option<&str>) -> Option<&'static str> {
+    (product_name == Some(SIDE_BY_SIDE_PRODUCT_NAME))
+        .then_some(SIDE_BY_SIDE_CLINE_PROVIDER_STAGE)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -466,9 +517,21 @@ fn resolve_desktop_backend_script_path(context: &AppContext) -> Option<PathBuf> 
 /// The bundled Cline CLI (a Tauri `externalBin`). It starts or reuses the
 /// shared Hub, runs as the Hub daemon, and is the runtime the packaged
 /// desktop backend script executes on, so the app needs no Node or Bun.
+///
+/// Side-by-side channels rename the binary (`bin/decline-cli` in
+/// `tauri.decline.conf.json`) so their package never installs over
+/// `/usr/bin/cline-cli`; the build sets `CLINE_DESKTOP_CLI_NAME` so the same
+/// source resolves the right name.
+fn desktop_cli_name() -> &'static str {
+    option_env!("CLINE_DESKTOP_CLI_NAME")
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("cline-cli")
+}
+
 fn desktop_cli_binary_names() -> Vec<String> {
     let extension = if cfg!(windows) { ".exe" } else { "" };
-    let bundled_name = format!("cline-cli{extension}");
+    let bundled_name = format!("{}{extension}", desktop_cli_name());
     let target_triple = option_env!("TAURI_ENV_TARGET_TRIPLE").unwrap_or("").trim();
     if target_triple.is_empty() {
         return vec![bundled_name];
@@ -476,7 +539,7 @@ fn desktop_cli_binary_names() -> Vec<String> {
 
     vec![
         bundled_name,
-        format!("cline-cli-{target_triple}{extension}"),
+        format!("{}-{target_triple}{extension}", desktop_cli_name()),
     ]
 }
 
@@ -583,6 +646,27 @@ fn spawn_desktop_backend_process(context: &AppContext) -> Result<Child, String> 
 
     if let Some(cli_path) = cli_path.as_ref() {
         command.env("CLINE_DESKTOP_CLI_PATH", cli_path);
+    }
+    // The backend (and every CLI/Hub child it spawns) must read the same data
+    // directory the channel was launched with. An explicit CLINE_DIR from the
+    // user's environment wins over the profile default.
+    if let Some(data_dir) = context.data_dir.as_ref() {
+        if non_empty_env("CLINE_DIR").is_none() {
+            command.env("CLINE_DIR", data_dir);
+        }
+    }
+    // `hub ensure` probes the default endpoint before starting a daemon, so
+    // the channel must also point at its own port or it would knock on the
+    // official install's Hub.
+    if let Some(port) = context.hub_port {
+        if non_empty_env("CLINE_HUB_PORT").is_none() {
+            command.env("CLINE_HUB_PORT", port.to_string());
+        }
+    }
+    if let Some(stage) = context.cline_provider_stage {
+        if non_empty_env("CLINE_PROVIDER_STAGE").is_none() {
+            command.env("CLINE_PROVIDER_STAGE", stage);
+        }
     }
     command
         .stdin(Stdio::null())
@@ -1624,6 +1708,14 @@ fn main() {
                 launch_cwd: launch_cwd.clone(),
                 workspace_root: workspace_root.clone(),
                 resource_dir: app.path().resource_dir()?,
+                data_dir: profile_data_dir(
+                    app.config().product_name.as_deref(),
+                    app.path().home_dir().ok(),
+                ),
+                hub_port: profile_hub_port(app.config().product_name.as_deref()),
+                cline_provider_stage: profile_cline_provider_stage(
+                    app.config().product_name.as_deref(),
+                ),
             });
             if tauri::is_dev() {
                 if let (Some(window), Some(product_name)) = (
@@ -1748,6 +1840,42 @@ fn main() {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn side_by_side_channel_gets_its_own_cline_dir() {
+        let home = Some(PathBuf::from("/home/tester"));
+        assert_eq!(
+            profile_data_dir(Some("Decline"), home.clone()),
+            Some(PathBuf::from("/home/tester/.decline"))
+        );
+        // Every upstream channel name keeps the shared ~/.cline default.
+        assert_eq!(profile_data_dir(Some("Cline"), home.clone()), None);
+        assert_eq!(profile_data_dir(Some("Cline Beta"), home.clone()), None);
+        assert_eq!(profile_data_dir(Some("Cline Nightly"), home.clone()), None);
+        assert_eq!(profile_data_dir(None, home), None);
+        assert_eq!(profile_data_dir(Some("Decline"), None), None);
+    }
+
+    #[test]
+    fn side_by_side_channel_gets_its_own_hub_port() {
+        assert_eq!(profile_hub_port(Some("Decline")), Some(25464));
+        // Upstream channels keep the default 25463 endpoint.
+        assert_eq!(profile_hub_port(Some("Cline")), None);
+        assert_eq!(profile_hub_port(Some("Cline Beta")), None);
+        assert_eq!(profile_hub_port(None), None);
+    }
+
+    #[test]
+    fn side_by_side_channel_retires_the_cline_provider() {
+        assert_eq!(
+            profile_cline_provider_stage(Some("Decline")),
+            Some("removed")
+        );
+        // Upstream channels keep the remote flag in charge.
+        assert_eq!(profile_cline_provider_stage(Some("Cline")), None);
+        assert_eq!(profile_cline_provider_stage(Some("Cline Beta")), None);
+        assert_eq!(profile_cline_provider_stage(None), None);
+    }
 
     #[test]
     fn macos_bundle_declares_voice_input_permissions() {

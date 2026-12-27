@@ -248,6 +248,24 @@ export type FeatureFlagsSnapshot = {
 	clineProviderStage?: ClineProviderStage;
 };
 
+const CLINE_PROVIDER_STAGE_ENV = "CLINE_PROVIDER_STAGE";
+
+/**
+ * Pins the Cline provider stage locally. Upstream reads it from a PostHog
+ * flag; a channel that ships without cline.bot (Decline sets
+ * `CLINE_PROVIDER_STAGE=removed` for its profile) does not have to wait for
+ * the remote rollout to retire the Cline provider, accounts and purchases.
+ */
+export function readClineProviderStageOverride(
+	env: NodeJS.ProcessEnv = process.env,
+): ClineProviderStage | undefined {
+	const raw = env[CLINE_PROVIDER_STAGE_ENV]?.trim().toLowerCase();
+	if (raw === "paused" || raw === "warning" || raw === "removed") {
+		return { stage: raw };
+	}
+	return undefined;
+}
+
 export function buildFeatureFlagsSnapshot(
 	service: FeatureFlagsService,
 ): FeatureFlagsSnapshot {
@@ -259,10 +277,12 @@ export function buildFeatureFlagsSnapshot(
 	return {
 		flags,
 		// Read the variant, not getFlagPayload, which prefers the payload.
-		clineProviderStage: resolveClineProviderStage(
-			cached?.featureFlags?.[CLINE_PROVIDER_STAGE_FLAG],
-			cached?.featureFlagPayloads?.[CLINE_PROVIDER_STAGE_FLAG],
-		),
+		clineProviderStage:
+			readClineProviderStageOverride() ??
+			resolveClineProviderStage(
+				cached?.featureFlags?.[CLINE_PROVIDER_STAGE_FLAG],
+				cached?.featureFlagPayloads?.[CLINE_PROVIDER_STAGE_FLAG],
+			),
 	};
 }
 

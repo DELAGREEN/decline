@@ -8,8 +8,12 @@ import type {
 } from "./mcp-management";
 import type {
 	AddProviderActionRequest,
+	ModelCapabilityOverride,
+	ProviderCapability,
 	ProviderCatalogResponse,
+	ProviderClient,
 	ProviderModelsResponse,
+	ProviderProtocol,
 	SaveProviderSettingsActionRequest,
 } from "./rpc/runtime";
 import type { RuntimeConfigExtensionKind } from "./session/runtime-config";
@@ -630,9 +634,28 @@ export interface HubProviderSaveResult {
 	clineCredentialsChanged: boolean;
 }
 
+/**
+ * `providers.models.update` doubles as the provider-definition update: every
+ * field is optional, `null` clears a stored value and an absent key leaves it
+ * untouched. `models` stays the plain model-ID list the provider settings
+ * panel submits; per-model capability overrides travel next to it in
+ * `modelCapabilities`, where a `null` entry drops that model's overrides.
+ */
 export interface HubProviderModelsUpdateInput {
 	providerId: string;
+	name?: string;
+	baseUrl?: string;
+	apiKey?: string | null;
+	/** Replaces the whole header map; `null` removes it. */
+	headers?: Record<string, string> | null;
+	timeoutMs?: number | null;
 	models?: string[];
+	defaultModelId?: string | null;
+	modelsSourceUrl?: string | null;
+	protocol?: ProviderProtocol | null;
+	client?: ProviderClient | null;
+	capabilities?: ProviderCapability[] | null;
+	modelCapabilities?: Record<string, ModelCapabilityOverride | null>;
 }
 
 export interface HubProviderMutationResult {

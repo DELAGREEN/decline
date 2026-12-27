@@ -74,7 +74,9 @@ import {
 	formatSessionSearchPreview,
 	formatSessionSearchTitle,
 	getClineEnvironmentConfig,
+	type HubProviderModelsUpdateInput,
 	isCanonicalBase64,
+	type ModelCapabilityOverride,
 	ONE_TIME_SCHEDULE_CRON_PATTERN,
 	ONE_TIME_SCHEDULE_RUN_AT_METADATA_KEY,
 	readHubScheduleMode,
@@ -101,6 +103,7 @@ import {
 	getClineApiBaseUrl,
 	resolveFreshClineAuthToken,
 } from "./cline-auth";
+import { importClineData, readClineImportStatus } from "./cline-import";
 import {
 	getCloudSessionManager,
 	resetCloudSessionManager,
@@ -499,6 +502,123 @@ function readProviderSettingsUpdate(
 				Omit<SaveProviderSettingsActionRequest, "action" | "providerId">
 			>)
 		: {};
+}
+
+/** `undefined` means "not provided"; an explicit `null` clears the value. */
+function asNullableString(value: unknown): string | null | undefined {
+	if (value === null) return null;
+	return typeof value === "string" ? value : undefined;
+}
+
+/** `undefined` means "not provided"; an explicit `null` clears the value. */
+function asNullableNumber(value: unknown): number | null | undefined {
+	if (value === null) return null;
+	return typeof value === "number" && Number.isFinite(value)
+		? value
+		: undefined;
+}
+
+function asStringRecord(
+	value: unknown,
+): Record<string, string> | null | undefined {
+	if (value === null) return null;
+	if (typeof value !== "object" || Array.isArray(value)) return undefined;
+	const entries = Object.entries(value as Record<string, unknown>)
+		.map(([key, item]) => [key.trim(), item] as const)
+		.filter(
+			(entry): entry is readonly [string, string] =>
+				entry[0].length > 0 && typeof entry[1] === "string",
+		);
+	return Object.fromEntries(entries);
+}
+
+function asNullableTrimmedStringArray(
+	value: unknown,
+): string[] | null | undefined {
+	if (value === null) return null;
+	return asTrimmedStringArray(value);
+}
+
+/**
+ * Per-model capability overrides arrive as a map keyed by model ID where a
+ * `null` entry drops that model's overrides (`ModelCapabilityOverride`). The
+ * Hub schema validates the individual fields; this only keeps the shape
+ * honest before it crosses the wire.
+ */
+function asModelCapabilityOverrides(
+	value: unknown,
+): HubProviderModelsUpdateInput["modelCapabilities"] {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) {
+		return undefined;
+	}
+	const overrides: NonNullable<
+		HubProviderModelsUpdateInput["modelCapabilities"]
+	> = {};
+	for (const [modelId, override] of Object.entries(
+		value as Record<string, unknown>,
+	)) {
+		const id = modelId.trim();
+		if (!id) continue;
+		if (override === null) {
+			overrides[id] = null;
+			continue;
+		}
+		if (typeof override === "object" && !Array.isArray(override)) {
+			overrides[id] = override as ModelCapabilityOverride;
+		}
+	}
+	return Object.keys(overrides).length > 0 ? overrides : undefined;
+}
+
+/**
+ * Creation has no stored override to clear, so explicit `null` entries from
+ * the same wire shape are dropped instead of travelling on.
+ */
+function withoutNullOverrides(
+	overrides: HubProviderModelsUpdateInput["modelCapabilities"],
+): Record<string, ModelCapabilityOverride> | undefined {
+	if (!overrides) return undefined;
+	const entries = Object.entries(overrides).filter(
+		(entry): entry is [string, ModelCapabilityOverride] => entry[1] !== null,
+	);
+	return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+/**
+ * Provider-definition fields the settings panel submits alongside
+ * `update_provider_models`. Absent keys stay `undefined` (untouched), an
+ * explicit `null` clears the stored value — see `HubProviderModelsUpdateInput`.
+ */
+function readProviderDefinitionUpdate(
+	args: Record<string, unknown> | undefined,
+): Omit<HubProviderModelsUpdateInput, "providerId" | "models"> {
+	const update: Omit<HubProviderModelsUpdateInput, "providerId" | "models"> =
+		{};
+	const name = asTrimmedString(args?.name);
+	if (name !== undefined) update.name = name;
+	const baseUrl = asTrimmedString(args?.base_url);
+	if (baseUrl !== undefined) update.baseUrl = baseUrl;
+	const apiKey = asNullableString(args?.api_key);
+	if (apiKey !== undefined) update.apiKey = apiKey;
+	const headers = asStringRecord(args?.headers);
+	if (headers !== undefined) update.headers = headers;
+	const timeoutMs = asNullableNumber(args?.timeout_ms);
+	if (timeoutMs !== undefined) update.timeoutMs = timeoutMs;
+	const defaultModelId = asNullableString(args?.default_model_id);
+	if (defaultModelId !== undefined) update.defaultModelId = defaultModelId;
+	const modelsSourceUrl = asNullableString(args?.models_source_url);
+	if (modelsSourceUrl !== undefined) update.modelsSourceUrl = modelsSourceUrl;
+	const capabilities = asNullableTrimmedStringArray(args?.capabilities);
+	if (capabilities !== undefined) {
+		update.capabilities = capabilities as ProviderCapability[] | null;
+	}
+	const modelCapabilities = asModelCapabilityOverrides(
+		args?.model_capabilities,
+	);
+	if (modelCapabilities !== undefined) {
+		update.modelCapabilities = modelCapabilities;
+	}
+	return update;
 }
 
 function removePathIfExists(
@@ -2717,6 +2837,36 @@ export async function handleCommand(
 		);
 	}
 
+	// ── Import settings and history from the official Cline install ────
+	if (command === "cline_import_status") {
+		return readClineImportStatus({
+			sourceDir: asTrimmedString(args?.source_dir),
+		});
+	}
+	if (command === "import_from_cline") {
+		if (!options?.connection?.data?.canApproveTools) {
+			throw new Error(
+				"importing from Cline requires a trusted desktop connection",
+			);
+		}
+		const report = importClineData({
+			sourceDir: asTrimmedString(args?.source_dir),
+			overwrite: args?.overwrite === true,
+		});
+		// The shared Hub caches provider and model registries from boot, so the
+		// imported catalogue only goes live once it restarts. Best effort: a
+		// failed restart must not fail the copy itself — relaunching the app
+		// afterwards starts a fresh Hub if none is running.
+		try {
+			await restartHub(ctx, await ensureSharedHubClient(ctx));
+		} catch (error) {
+			console.warn(
+				`[sidecar] hub restart after Cline import failed: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		return report;
+	}
+
 	// ── Session import from other coding tools ────────────────────────
 	if (command === "list_importable_sessions") {
 		const backend = await resolveSessionBackend({ backendMode: "local" });
@@ -3328,6 +3478,9 @@ export async function handleCommand(
 			capabilities: Array.isArray(args?.capabilities)
 				? (args.capabilities as ProviderCapability[])
 				: undefined,
+			modelCapabilities: withoutNullOverrides(
+				asModelCapabilityOverrides(args?.model_capabilities),
+			),
 		});
 	}
 	if (command === "update_provider_models") {
@@ -3337,6 +3490,9 @@ export async function handleCommand(
 			models: Array.isArray(args?.models)
 				? (args.models as string[])
 				: undefined,
+			// Same command also carries provider-definition edits (name, endpoint,
+			// capabilities, per-model overrides) submitted by the settings panel.
+			...readProviderDefinitionUpdate(args),
 		});
 	}
 	if (command === "run_provider_oauth_login") {

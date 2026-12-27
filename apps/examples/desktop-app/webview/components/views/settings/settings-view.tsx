@@ -32,6 +32,7 @@ import {
 } from "@/lib/app-icon";
 import { isClineManagedProvider } from "@/lib/cline-provider-stage";
 import { desktopClient } from "@/lib/desktop-client";
+import { setLocale, t, useLocale } from "@/lib/i18n";
 import { readModelSelectionStorageFromWindow } from "@/lib/model-selection";
 import { resetOnboarding } from "@/lib/onboarding";
 import {
@@ -48,6 +49,7 @@ import {
 import type {
 	Provider,
 	ProviderCatalogResponse,
+	ProviderDefinitionUpdate,
 	ProviderModelsResponse,
 	ProviderSettingsUpdate,
 } from "@/lib/provider-schema";
@@ -101,6 +103,31 @@ type GlobalSettingsResponse = {
 };
 
 const PROVIDER_CATALOG_CACHE_TTL_MS = 60_000;
+
+/**
+ * Sidecar arguments for `update_provider_models`: the command carries
+ * provider-definition edits in snake_case, and absent keys are omitted so an
+ * untouched field stays untouched (only explicit `null` clears a value).
+ * Model IDs and per-model override keys keep their own casing.
+ */
+function toProviderDefinitionInvokeArgs(
+	update: ProviderDefinitionUpdate,
+): Record<string, unknown> {
+	const args: Record<string, unknown> = {};
+	const assign = (key: string, value: unknown) => {
+		if (value !== undefined) args[key] = value;
+	};
+	assign("name", update.name);
+	assign("base_url", update.baseUrl);
+	assign("headers", update.headers);
+	assign("timeout_ms", update.timeoutMs);
+	assign("models", update.models);
+	assign("default_model_id", update.defaultModelId);
+	assign("models_source_url", update.modelsSourceUrl);
+	assign("capabilities", update.capabilities);
+	assign("model_capabilities", update.modelCapabilities);
+	return args;
+}
 
 let providerCatalogCache: {
 	providers: Provider[];
@@ -449,6 +476,42 @@ export function SettingsView({
 		[loadProviderModels],
 	);
 
+	/**
+	 * Provider-definition edits (name, endpoint, source URL, capabilities and
+	 * per-model overrides). Unlike a plain model-list refresh these change what
+	 * the catalog reports, so the provider catalog is re-read after the write.
+	 */
+	const updateProviderDefinition = useCallback(
+		async (id: string, update: ProviderDefinitionUpdate) => {
+			setModelsLoadingByProvider((prev) => ({ ...prev, [id]: true }));
+			setModelsErrorByProvider((prev) => ({ ...prev, [id]: null }));
+			try {
+				await desktopClient.invoke("update_provider_models", {
+					provider: id,
+					...toProviderDefinitionInvokeArgs(update),
+				});
+				invalidateProviderCatalogCache();
+				// This view keeps its own catalog snapshot; without dropping it the
+				// reload below would hand back the pre-edit snapshot for up to a
+				// minute and the edited field (the default model, say) would snap
+				// back to its old value right after the click.
+				for (let attempt = 0; attempt < 3; attempt++) {
+					providerCatalogCache = null;
+					if (await loadProviderCatalog()) {
+						break;
+					}
+				}
+				await loadProviderModels(id);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				setModelsErrorByProvider((prev) => ({ ...prev, [id]: message }));
+			} finally {
+				setModelsLoadingByProvider((prev) => ({ ...prev, [id]: false }));
+			}
+		},
+		[loadProviderCatalog, loadProviderModels],
+	);
+
 	// Hidden only from the list; saved settings and credentials stay untouched.
 	const { capabilities } = useFeatureFlags();
 	const visibleProviders = capabilities.canUseClineProvider
@@ -540,9 +603,17 @@ export function SettingsView({
 				default_model_id: payload.defaultModelId,
 				models_source_url: payload.modelsSourceUrl,
 				capabilities: payload.capabilities,
+				model_capabilities: payload.modelCapabilities,
 			});
 			invalidateProviderCatalogCache();
-			await loadProviderCatalog();
+			// Drop this view's snapshot too, or the reload below could return the
+			// pre-add catalog (the same staleness the definition editor hit).
+			for (let attempt = 0; attempt < 3; attempt++) {
+				providerCatalogCache = null;
+				if (await loadProviderCatalog()) {
+					break;
+				}
+			}
 			setAddingProvider(false);
 			setSelectedProviderId(payload.providerId);
 		},
@@ -623,6 +694,9 @@ export function SettingsView({
 							: undefined
 					}
 					onUpdate={(updates) => updateProvider(selectedProvider.id, updates)}
+					onUpdateDefinition={(update) =>
+						void updateProviderDefinition(selectedProvider.id, update)
+					}
 					provider={selectedProvider}
 					variant="panel"
 				/>
@@ -669,7 +743,13 @@ export function SettingsView({
 		) : activeNav === "Remote" ? (
 			<RemoteEnvironmentsContent />
 		) : activeNav === "Account" ? (
-			<AccountView />
+			// The account page is a cline.bot surface; when the Cline provider
+			// is retired the section falls back to the BYOK provider list.
+			capabilities.canUseClineProvider ? (
+				<AccountView />
+			) : (
+				providerContent
+			)
 		) : activeNav === "About" ? (
 			<AboutContent onOpenConnectors={() => onNavigateSection("Customize")} />
 		) : activeNav === "General" ? (
@@ -704,6 +784,50 @@ const ACCENT_OPTIONS: { id: HubAccent; label: string; swatch: string }[] = [
 	{ id: "espresso", label: "Espresso", swatch: "oklch(0.36 0.035 35)" },
 	{ id: "ember", label: "Ember", swatch: "oklch(0.6 0.19 33)" },
 ];
+
+/**
+ * Interface language: English or Russian. Russian translates the rendered DOM
+ * through the dictionary in `lib/locale-ru.ts`; switching reloads the window.
+ */
+function LanguageRow() {
+	const locale = useLocale();
+	return (
+		<div className="flex py-4 items-center justify-between gap-5 border-b max-[720px]:flex-col max-[720px]:items-stretch max-[720px]:py-4">
+			<div className="flex flex-col gap-1">
+				<p className="text-base font-semibold text-foreground">
+					{t("Language")}
+				</p>
+				<p className="text-sm text-muted-foreground">
+					{t("Interface language. Switching reloads the window.")}
+				</p>
+			</div>
+			<div className="flex shrink-0 items-center gap-2">
+				<Button
+					aria-pressed={locale === "en"}
+					onClick={() => {
+						if (locale !== "en") setLocale("en");
+					}}
+					size="sm"
+					type="button"
+					variant={locale === "en" ? "default" : "outline"}
+				>
+					English
+				</Button>
+				<Button
+					aria-pressed={locale === "ru"}
+					onClick={() => {
+						if (locale !== "ru") setLocale("ru");
+					}}
+					size="sm"
+					type="button"
+					variant={locale === "ru" ? "default" : "outline"}
+				>
+					Русский
+				</Button>
+			</div>
+		</div>
+	);
+}
 
 function GeneralSettingsContent() {
 	const [theme, setTheme] = useState<HubTheme>(() => {
@@ -858,6 +982,7 @@ function GeneralSettingsContent() {
 			/>
 			<section className="max-w-344">
 				<NotificationSettings />
+				<LanguageRow />
 				<div className="flex py-4 items-center justify-between gap-5 border-b max-[720px]:flex-col max-[720px]:items-stretch max-[720px]:py-4">
 					<div className="flex flex-col gap-1">
 						<p className="text-base font-semibold text-foreground">Dark mode</p>

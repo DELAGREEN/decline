@@ -49,8 +49,15 @@ describe("desktop window title", () => {
 	it("titles beta builds with the beta product name", async () => {
 		const { buildDesktopWindowTitle } = await importFresh();
 		expect(buildDesktopWindowTitle("0.0.14-beta.1")).toBe(
-			"Cline Beta v0.0.14-beta.1",
+			"Decline Beta v0.0.14-beta.1",
 		);
+	});
+
+	it("rebrands the base product name and keeps the public version label", async () => {
+		const { buildDesktopWindowTitle, DEFAULT_DESKTOP_WINDOW_TITLE } =
+			await importFresh();
+		expect(DEFAULT_DESKTOP_WINDOW_TITLE).toBe("Decline");
+		expect(buildDesktopWindowTitle("0.0.1_pre")).toBe("Decline v0.0.1_pre");
 	});
 
 	it("does nothing outside the Tauri shell", async () => {

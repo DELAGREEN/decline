@@ -2770,15 +2770,22 @@ function ChatThreadPane({
 		const result = await forkSession();
 		openForkedSession(result);
 	}, [forkSession, openForkedSession]);
+	// With the Cline provider retired there is no account page to send the
+	// fix-credentials action to; fall back to the provider list.
+	const { capabilities } = useFeatureFlags();
 	const handleFixCredentials = useCallback(
 		(target: "account" | "models") => {
-			if (target === "account") {
+			if (target === "account" && capabilities.canUseClineProvider) {
 				onOpenAccountSettings?.();
 			} else {
 				onOpenModelSettings?.();
 			}
 		},
-		[onOpenAccountSettings, onOpenModelSettings],
+		[
+			capabilities.canUseClineProvider,
+			onOpenAccountSettings,
+			onOpenModelSettings,
+		],
 	);
 
 	const handleEditMessage = useCallback(

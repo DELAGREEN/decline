@@ -12,6 +12,7 @@ import {
 	type SessionImportTool,
 } from "@/lib/session-import";
 import { PageFrame, PageHeader } from "../page-layout";
+import { ClineImportSection } from "./cline-import-section";
 
 function toolStatus(
 	tool: SessionImportTool,
@@ -74,6 +75,7 @@ export function ImportContent() {
 				description="Bring your conversation history from other coding tools into Cline. Imported sessions show up in your history and can be continued here."
 				title="Import"
 			/>
+			<ClineImportSection />
 			<section className="max-w-2xl">
 				{SESSION_IMPORT_TOOL_ORDER.map((tool, index) => (
 					<div

@@ -874,7 +874,7 @@ function ConnectStep({
 						</div>
 					</ExpandablePanel>
 				</SetupOptionCard>
-				{signUpPaused ? clineCard : null}
+				{signUpPaused && !clineRemoved ? clineCard : null}
 			</div>
 
 			<div className="mt-5 flex justify-center">

@@ -741,6 +741,7 @@ export type {
 export { uninstallPlugin } from "./services/plugin-uninstall";
 export {
 	ensureCustomProvidersLoadedSync,
+	type ModelCapabilityOverride,
 	readModelsFileSync,
 	resolveModelsRegistryPath,
 	type StoredModelEntry,

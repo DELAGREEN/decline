@@ -8,6 +8,14 @@
 The open source coding agent in your IDE, terminal, & desktop!
 </p>
 
+<p align="center">
+<b>This repository is <a href="DECLINE.md">Decline</a></b> — a fork of
+<a href="https://github.com/cline/cline">Cline</a> Desktop that installs alongside the official app
+as a separate product (own binary, data directory, and local Hub). See
+<a href="DECLINE.md">DECLINE.md</a> for the changes (per-model capabilities, import from the original
+Cline install, Russian localization, cline.bot services disabled) and how to build it.
+</p>
+
 <div align="center">
 
 <div align="center">

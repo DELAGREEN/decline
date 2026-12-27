@@ -1,0 +1,88 @@
+# Decline
+
+**Decline** is a fork of [Cline](https://github.com/cline/cline) Desktop that installs **alongside** the official app as a separate product: its own binary, desktop entry, data directory and local Hub. The original Cline install (`~/.cline`, its Hub on 25463, its rpm/deb) is never touched.
+
+The upstream project is Apache-2.0 licensed (© Cline Bot Inc.) — see [LICENSE](LICENSE). This fork keeps the license and attribution intact.
+
+## What is different from upstream
+
+- **Per-model capabilities.** A model can declare its own abilities (`images`, `files`, `reasoning`, `streaming`, `prompt-cache`) instead of inheriting everything from the provider:
+  - `models.json` per-model overrides (`capabilities`, `supportsVision`, `supportsAttachments`, `supportsReasoning`) are accepted by the `providers.add` and `providers.models.update` Hub commands; `null` resets a model to the provider defaults;
+  - provider settings gained a **Provider Definition** editor (name, Base URL, models source URL, default model, provider capabilities, timeout, custom headers) and per-model capability chips (sliders button on a model row);
+  - the catalog cache is re-read after definition edits, so the edited field (e.g. the default model) applies immediately.
+- **Import from the original Cline install.** *Settings → Import → “Cline (original install)” → Import from Cline* copies provider credentials, model catalogs, settings, chat history (`sessions/`, `db/`), plugins, cron and tasks from `~/.cline` into `~/.decline`. Databases are copied with a consistent `VACUUM INTO` snapshot; a fresh target replaces the placeholder files the app created on first launch; `locks/`, `logs/` and caches are never copied. This card intentionally keeps the upstream “Cline” wording (it talks about the original install) and opts out of the DOM translation pass with `data-no-translate`.
+- **Russian localization.** Dictionary-driven DOM translation (`webview/lib/i18n.ts`, `webview/lib/locale-ru.ts`, ~750 strings + regex patterns for interpolated text) with a language switch in *Settings → General*. Add a string: append an `"English": "Русский"` pair to `RU_STRINGS` (or a `RU_PATTERNS` rule) and rebuild. Untranslated strings fall back to English.
+- **cline.bot services are disabled.** The Decline profile pins the upstream Cline provider stage to `removed` (`CLINE_PROVIDER_STAGE=removed` in `src-tauri/src/main.rs`, read by `sidecar/feature-flags.ts`), which retires the Cline/ClinePass providers, account page, credit purchases, Cline Cloud tasks, connectors and Cline sign-in. Settings navigation, the sidebar account row, the onboarding card and the welcome notice are gated on the same capability.
+- **Rebranding.** User-visible copy renders as “Decline” via `webview/lib/brand.ts` (`rebrandText`, applied by the DOM pass and to the native window title). Links, the “Cline Bot Inc.” license attribution, and lowercase identifiers/commands (`cline-cli`, `cline doctor fix`, `cline_mcp_settings.json`, `~/.cline`) are deliberately left untouched.
+- **Own channel and versioning.** `productName: Decline`, `identifier: bot.decline.app`, `mainBinaryName: decline-app`, bundled CLI `bin/decline-cli`, version `0.0.1_pre`, auto-update disabled (`plugins.updater.endpoints: []`).
+
+## Runtime layout
+
+| | Official Cline | Decline |
+|---|---|---|
+| Data dir | `~/.cline` | `~/.decline` (`CLINE_DIR`) |
+| Local Hub | `127.0.0.1:25463` | `127.0.0.1:25464` (`CLINE_HUB_PORT`) |
+| App state | `~/.local/share/bot.cline.app` | `~/.local/share/bot.decline.app` |
+| Binary / CLI | `/usr/bin/cline-app`, `/usr/bin/cline-cli` | `/usr/bin/decline-app`, `/usr/bin/decline-cli` |
+| Resources | `/usr/lib/Cline` | `/usr/lib/Decline` |
+| Updates | upstream feed | disabled |
+
+The `CLINE_DIR`, `CLINE_HUB_PORT` and `CLINE_PROVIDER_STAGE` values are applied by the Rust shell (`src-tauri/src/main.rs`) to the desktop backend and inherited by every CLI/Hub child it spawns. Explicit user environment variables win over these profile defaults.
+
+## Building (Fedora, x86_64)
+
+Prerequisites (once):
+
+```bash
+sudo dnf install gcc webkit2gtk4.1-devel gtk3-devel libsoup3-devel librsvg2-devel \
+  openssl-devel libappindicator-gtk3-devel rpm-build
+# bun 1.4.2 (the version the release pipeline pins) and Rust (rustup) are required
+```
+
+Then, from `apps/examples/desktop-app/`:
+
+```bash
+bun install                        # once; needs the full monorepo checkout
+CLINE_DESKTOP_CLI_NAME=decline-cli ./node_modules/.bin/tauri build \
+  --config src-tauri/tauri.decline.conf.json
+./scripts/build-decline-rpm.sh     # -> bundle/rpm/Decline-0.0.1_pre-1.x86_64.rpm
+```
+
+`CLINE_DESKTOP_CLI_NAME=decline-cli` is required: it names the bundled CLI (`bin/decline-cli`) and is compiled into the Rust shell, so the package never installs over `/usr/bin/cline-cli`.
+
+### Why two version strings
+
+`tauri.conf.json` must carry a **semver** version, and semver has no underscore — so the Tauri overlay uses `0.0.1+pre`. The public label with an underscore lives in `apps/examples/desktop-app/package.json` (`0.0.1_pre`, shown by *Settings → About* and used as `appVersion`), and `scripts/build-decline-rpm.sh` re-stamps the rpm from `0.0.1+pre` to `Version: 0.0.1_pre` (rpm allows `_` but not `-`). The `.deb`/AppImage stay at `0.0.1+pre` (Debian policy forbids `_`).
+
+The repack script reuses the payload of the rpm Tauri produced, disables post-install processing (`__os_install_post`) — `strip` would corrupt the Bun-compiled CLI — and keeps the same `Requires` (gtk3, webkit2gtk4.1, libappindicator3).
+
+## Branching and releases
+
+- `main` **is** Decline. Feature work goes into short-lived branches merged back into `main` (`--no-ff` is fine); Actions are disabled in this fork.
+- A release is: bump versions (`package.json` `X.Y.Z_pre`, `tauri.decline.conf.json` `X.Y.Z+pre`), build as above, tag `vX.Y.Z_pre`, push `main` + tag, then `gh release create vX.Y.Z_pre <rpm> --prerelease`.
+- Syncing upstream: `git fetch upstream && git merge upstream/main` (merge, not rebase — `main` is public). Upstream tags/branches are not kept in this fork; fetch them from the `upstream` remote when needed.
+
+## Decline-specific files
+
+| Path (under `apps/examples/desktop-app/` unless noted) | Purpose |
+|---|---|
+| `src-tauri/tauri.decline.conf.json` | channel overlay: product name, identifier, version, window title, bundled CLI, updater off, rpm/deb metainfo |
+| `src-tauri/linux/metainfo/decline/` | AppStream metadata for the Decline package |
+| `src-tauri/src/main.rs` | Decline profile env (`CLINE_DIR`, `CLINE_HUB_PORT`, `CLINE_PROVIDER_STAGE`), `desktop_cli_name()` |
+| `scripts/build-decline-rpm.sh` | re-stamps the rpm to the `0.0.1_pre` label |
+| `scripts/build-desktop-runtime.ts` | CLI binary name from `CLINE_DESKTOP_CLI_NAME` |
+| `sidecar/cline-import.ts` | copy settings/history from the original Cline install |
+| `sidecar/feature-flags.ts` | `CLINE_PROVIDER_STAGE` override |
+| `webview/lib/brand.ts` | `rebrandText`, `displayVersion` |
+| `webview/lib/i18n.ts`, `webview/lib/locale-ru.ts`, `webview/lib/dom-translate.ts` | localization + DOM pass |
+| `webview/components/views/settings/cline-import-section.tsx` | import card |
+| `webview/components/views/settings/provider-definition-editor.tsx`, `model-capability-chips.tsx`, `model-capabilities.ts` | provider definition and per-model capabilities UI |
+| `DECLINE.md` (repo root) | this file |
+
+## Known limitations
+
+- Model selection in the chat still follows “last chosen model per provider” (`localStorage`); the provider's *Default Model* only seeds first-time setup and CLI/Hub calls that do not pass a model explicitly.
+- Automatic updates are disabled on purpose; install a new rpm to upgrade.
+- The marketplace catalog is still the upstream one (GitHub Pages); only cline.bot account/cloud/connector surfaces are retired.
+- `evals/cline-bench` is an upstream git submodule and is not populated in a default checkout.
+

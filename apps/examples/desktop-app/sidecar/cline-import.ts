@@ -267,6 +267,12 @@ const SESSION_PATH_COLUMNS = [
 	"messages_path",
 	"transcript_path",
 	"hook_path",
+	// A no-project chat session's cwd/workspace lives inside the source
+	// install (`~/.cline/data/workspaces/chat`). Left pointing there, the
+	// session keeps working in the original Cline's workspace — untrusted in
+	// this install and not its own — so it is rebased like the message paths.
+	"cwd",
+	"workspace_root",
 ] as const;
 
 /** Rewrites session manifests that point into the source install. */
@@ -304,9 +310,10 @@ function rebaseSessionManifests(sourceDir: string, targetDir: string): number {
 }
 
 /**
- * Rewrites the path columns of the copied sessions database. The prefix match
- * uses `substr`, not `LIKE`: the source path may contain `_` or `%`, which
- * `LIKE` would treat as wildcards.
+ * Rewrites the path columns of the copied sessions database (message, hook and
+ * transcript paths, plus a chat session's `cwd`/`workspace_root`). The prefix
+ * match uses `substr`, not `LIKE`: the source path may contain `_` or `%`,
+ * which `LIKE` would treat as wildcards.
  */
 function rebaseSessionDatabase(sourceDir: string, targetDir: string): boolean {
 	const databasePath = join(targetDir, "data", "db", "sessions.db");

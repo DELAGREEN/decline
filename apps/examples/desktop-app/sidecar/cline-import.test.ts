@@ -347,6 +347,102 @@ describe("cline-import – copying the original Cline install", () => {
 		]);
 	});
 
+	it("rebases a chat session's workspace columns onto the imported copy", () => {
+		const { DatabaseSync } = createRequire(import.meta.url)(
+			["node", ":sqlite"].join(""),
+		) as {
+			DatabaseSync: new (path: string) => {
+				exec(sql: string): void;
+				prepare(sql: string): { all(): unknown[] };
+				close(): void;
+			};
+		};
+		rmSync(path.join(sourceDir, "data/db/sessions.db"), { force: true });
+		rmSync(path.join(sourceDir, "data/db/sessions.db-wal"), { force: true });
+		rmSync(path.join(sourceDir, "data/db/sessions.db-shm"), { force: true });
+		const chatWorkspace = path.join(sourceDir, "data/workspaces/chat");
+		const sourceDb = new DatabaseSync(
+			path.join(sourceDir, "data/db/sessions.db"),
+		);
+		sourceDb.exec(
+			"CREATE TABLE sessions (session_id TEXT PRIMARY KEY, cwd TEXT, workspace_root TEXT);",
+		);
+		sourceDb.exec(
+			`INSERT INTO sessions VALUES ('s1', '${chatWorkspace}', '${chatWorkspace}');`,
+		);
+		// A project folder outside the install is not an install path.
+		sourceDb.exec(
+			"INSERT INTO sessions VALUES ('s2', '/work/project', '/work/project');",
+		);
+		sourceDb.close();
+
+		importClineData({ sourceDir, targetDir });
+
+		const restoredDb = new DatabaseSync(
+			path.join(targetDir, "data/db/sessions.db"),
+		);
+		const rows = restoredDb
+			.prepare(
+				"SELECT session_id, cwd, workspace_root FROM sessions ORDER BY session_id",
+			)
+			.all() as Array<Record<string, string>>;
+		restoredDb.close();
+		expect(rows).toEqual([
+			{
+				session_id: "s1",
+				cwd: path.join(targetDir, "data/workspaces/chat"),
+				workspace_root: path.join(targetDir, "data/workspaces/chat"),
+			},
+			{
+				session_id: "s2",
+				cwd: "/work/project",
+				workspace_root: "/work/project",
+			},
+		]);
+	});
+
+	it("repairs workspace columns of an already imported sessions database", () => {
+		const { DatabaseSync } = createRequire(import.meta.url)(
+			["node", ":sqlite"].join(""),
+		) as {
+			DatabaseSync: new (path: string) => {
+				exec(sql: string): void;
+				prepare(sql: string): { all(): unknown[] };
+				close(): void;
+			};
+		};
+		rmSync(path.join(targetDir, "data/db/sessions.db"), { force: true });
+		mkdirSync(path.join(targetDir, "data/db"), { recursive: true });
+		const chatWorkspace = path.join(sourceDir, "data/workspaces/chat");
+		const targetDb = new DatabaseSync(
+			path.join(targetDir, "data/db/sessions.db"),
+		);
+		targetDb.exec(
+			"CREATE TABLE sessions (session_id TEXT PRIMARY KEY, cwd TEXT, workspace_root TEXT);",
+		);
+		targetDb.exec(
+			`INSERT INTO sessions VALUES ('s1', '${chatWorkspace}', '${chatWorkspace}');`,
+		);
+		targetDb.close();
+
+		const result = rebaseImportedSessionPaths({ sourceDir, targetDir });
+
+		expect(result.database).toBe(true);
+		const restoredDb = new DatabaseSync(
+			path.join(targetDir, "data/db/sessions.db"),
+		);
+		const rows = restoredDb
+			.prepare("SELECT cwd, workspace_root FROM sessions WHERE session_id = 's1'")
+			.all() as Array<Record<string, string>>;
+		restoredDb.close();
+		expect(rows).toEqual([
+			{
+				cwd: path.join(targetDir, "data/workspaces/chat"),
+				workspace_root: path.join(targetDir, "data/workspaces/chat"),
+			},
+		]);
+	});
+
 	it("repairs an already imported copy that still points at the source install", () => {
 		// An import performed before the rebase existed: the copied manifest
 		// still names the source install's message file.

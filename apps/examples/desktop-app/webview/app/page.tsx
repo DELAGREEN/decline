@@ -3391,11 +3391,19 @@ function ChatThreadPane({
 
 	return (
 		<WorkspaceProvider value={workspaceContextValue}>
-			<ClineProviderStageNotice
-				provider={config.provider}
-				visible={stageNoticeVisible && !isCloudSession}
-				onConfigure={() => onOpenModelSettings?.()}
-			/>
+			{/* Decline ships without cline.bot: the retirement notice (credits,
+			    ClinePass dates, refunds) is upstream copy for the hosted service
+			    and means nothing in this fork. It is only shown while the Cline
+			    provider is actually usable; Decline pins the stage to "removed",
+			    so the notice never appears here (even for imported chats that
+			    still name `cline` as their provider). */}
+			{capabilities.canUseClineProvider && (
+				<ClineProviderStageNotice
+					provider={config.provider}
+					visible={stageNoticeVisible && !isCloudSession}
+					onConfigure={() => onOpenModelSettings?.()}
+				/>
+			)}
 			{/* Requires `dragDropEnabled: false` on the Tauri window so the native shell does not swallow OS file drags. */}
 			<AttachmentDropZone
 				className={

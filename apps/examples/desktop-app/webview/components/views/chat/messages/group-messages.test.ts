@@ -206,6 +206,9 @@ describe("collapseCompletedWork", () => {
 				agentRole: "assistant",
 				message: answer,
 				reasoningMessages: [],
+				// A transcript without the SDK marker: the run settled on its
+				// answer, so it draws as the completed turn.
+				completion: true,
 			},
 		]);
 	});
@@ -694,6 +697,79 @@ describe("collapseCompletedWork", () => {
 		const work = items[0];
 		if (work?.type !== "work") throw new Error("expected work item");
 		expect(work.durationMilliseconds).toBe(7_000);
+	});
+
+	it("flags the answer that closed a completed turn via the marker", () => {
+		const items = collapse(
+			[
+				makeMessage({
+					id: "u1",
+					role: "user",
+					content: "go",
+					createdAt: 1_000,
+				}),
+				makeTool("t1", 2_000),
+				makeMessage({
+					id: "a1",
+					content: "Done.",
+					createdAt: 5_000,
+					meta: { turnCompletion: { finishReason: "completed" } },
+				}),
+			],
+			true,
+		);
+
+		expect(items.at(-1)).toMatchObject({
+			type: "message",
+			completion: true,
+		});
+	});
+
+	it("flags the answer of a transcript without the marker (VS Code Cline)", () => {
+		// The VS Code Cline extension writes no metadata.turnCompletion at all;
+		// the run that settled on its answer is still the completed turn.
+		const items = collapse(
+			[
+				makeMessage({
+					id: "u1",
+					role: "user",
+					content: "go",
+					createdAt: 1_000,
+				}),
+				makeTool("t1", 2_000),
+				makeMessage({ id: "a1", content: "Done.", createdAt: 5_000 }),
+			],
+			true,
+		);
+
+		expect(items.at(-1)).toMatchObject({
+			type: "message",
+			completion: true,
+		});
+	});
+
+	it("keeps an aborted turn's answer plain", () => {
+		const items = collapse(
+			[
+				makeMessage({
+					id: "u1",
+					role: "user",
+					content: "go",
+					createdAt: 1_000,
+				}),
+				makeTool("t1", 2_000),
+				makeMessage({
+					id: "a1",
+					content: "Partial answer",
+					createdAt: 5_000,
+					meta: { turnCompletion: { finishReason: "aborted" } },
+				}),
+			],
+			true,
+		);
+
+		expect(items.at(-1)).toMatchObject({ type: "message" });
+		expect(items.at(-1)).not.toHaveProperty("completion");
 	});
 });
 

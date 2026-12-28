@@ -219,6 +219,12 @@ function isSubmitAndExitMessage(message: ChatMessage): boolean {
  * its finish reason — not the session status — decides whether the answer is
  * drawn as the "Completed" card; a marker saying `aborted`, `error`, … keeps
  * the answer plain.
+ *
+ * Transcripts written before the marker existed — the VS Code Cline extension
+ * does not record it — carry no outcome at all: there the structurally
+ * complete span (the caller only asks once the run settled on its answer) is
+ * the completed turn, mirroring the completion box VS Code draws for the same
+ * transcript.
  */
 function spanClosesCompletedTurn(span: ChatRenderItem[]): boolean {
 	for (let index = span.length - 1; index >= 0; index -= 1) {
@@ -229,7 +235,7 @@ function spanClosesCompletedTurn(span: ChatRenderItem[]): boolean {
 			return completion.finishReason === "completed";
 		}
 	}
-	return false;
+	return true;
 }
 
 /** Flags an answer item as the "Completed" card. */
@@ -305,9 +311,11 @@ export function collapseCompletedWork(
 		const complete =
 			hasNextTurn || (collapseTrailingRun && answer !== undefined);
 		// The SDK records the turn's outcome on the assistant message that closed
-		// it (`metadata.turnCompletion`). A cleanly completed turn draws its
-		// answer — assistant text or the `submit_and_exit` report — as the
-		// "Completed" card; stopped or failed turns keep the plain answer.
+		// it (`metadata.turnCompletion`); older transcripts without the marker
+		// are judged by the span itself (see spanClosesCompletedTurn). A cleanly
+		// completed turn draws its answer — assistant text or the
+		// `submit_and_exit` report — as the "Completed" card; stopped or failed
+		// turns keep the plain answer.
 		const answerWithCompletion =
 			complete && answer !== undefined && spanClosesCompletedTurn(span)
 				? withCompletion(answer)

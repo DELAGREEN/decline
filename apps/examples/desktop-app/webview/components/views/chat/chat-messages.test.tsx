@@ -536,6 +536,32 @@ describe("ChatMessages tool disclosures", () => {
 		expect(card?.textContent).toContain("All done.");
 	});
 
+	it("wraps a completed turn's answer from a transcript without the marker", async () => {
+		// VS Code Cline transcripts carry no metadata.turnCompletion at all;
+		// the settled span's answer still draws the card, as in VS Code.
+		await renderMessages([
+			{
+				id: "user-1",
+				sessionId: "session-1",
+				role: "user",
+				content: "Do the thing",
+				createdAt: 1_000,
+			},
+			{
+				id: "assistant-1",
+				sessionId: "session-1",
+				role: "assistant",
+				content: "All done.",
+				createdAt: 2_000,
+			},
+		]);
+
+		const card = container.querySelector('[data-testid="completion-output"]');
+		expect(card).not.toBeNull();
+		expect(card?.textContent).toContain("Completed");
+		expect(card?.textContent).toContain("All done.");
+	});
+
 	it("wraps a submit_and_exit report from a completed turn in the Completed card", async () => {
 		// The SDK stamps the marker on the assistant message that issued the
 		// completion tool; the report row it produced is the turn's answer.

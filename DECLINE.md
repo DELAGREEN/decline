@@ -61,9 +61,12 @@ The repack script reuses the payload of the rpm Tauri produced, disables post-in
 
 ## Branching and releases
 
-- `main` **is** Decline. Feature work goes into short-lived branches merged back into `main` (`--no-ff` is fine); Actions are disabled in this fork.
+- `dev` is the integration branch: work from any device lands there (short-lived feature branches merged into `dev` are fine). `main` is the release branch — it is only advanced by merging `dev` into it (plus the version bump of a release).
+- Typical loop: `git checkout dev && git pull` → commit → `git push origin dev`; when `dev` is ready: `git checkout main && git pull && git merge --ff-only dev && git push origin main`.
 - A release is: bump versions (`package.json` `X.Y.Z_pre`, `tauri.decline.conf.json` `X.Y.Z+pre`), build as above, tag `vX.Y.Z_pre`, push `main` + tag, then `gh release create vX.Y.Z_pre <rpm> --prerelease`.
+- On another device: `git clone https://github.com/DELAGREEN/decline.git && cd decline && git switch dev`. Authenticate with `gh auth login` or a fine-grained personal access token limited to this repository (`Contents: Read and write`).
 - Syncing upstream: `git fetch upstream && git merge upstream/main` (merge, not rebase — `main` is public). Upstream tags/branches are not kept in this fork; fetch them from the `upstream` remote when needed.
+- Actions are disabled in this fork.
 
 ## Decline-specific files
 

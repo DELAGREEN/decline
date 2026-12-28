@@ -60,6 +60,19 @@ describe("desktop window title", () => {
 		expect(buildDesktopWindowTitle("0.0.1_pre")).toBe("Decline v0.0.1_pre");
 	});
 
+	it("titles side-by-side channels with their own product name", async () => {
+		const { buildDesktopWindowTitle } = await importFresh();
+		expect(buildDesktopWindowTitle("0.0.2_pre", "Decline Dev")).toBe(
+			"Decline Dev v0.0.2_pre",
+		);
+		expect(buildDesktopWindowTitle("0.0.2_pre", "  ")).toBe(
+			"Decline v0.0.2_pre",
+		);
+		expect(buildDesktopWindowTitle(undefined, "Decline Dev")).toBe(
+			"Decline Dev",
+		);
+	});
+
 	it("does nothing outside the Tauri shell", async () => {
 		const { syncDesktopWindowTitle } = await importFresh();
 		await syncDesktopWindowTitle();
@@ -84,6 +97,22 @@ describe("desktop window title", () => {
 		expect(setTitle).toHaveBeenCalledWith(
 			`${DEFAULT_DESKTOP_WINDOW_TITLE} v1.2.3`,
 		);
+	});
+
+	it("uses the product name reported by the shell in the window title", async () => {
+		// biome-ignore lint/suspicious/noExplicitAny: test-only global shim for the Tauri bridge marker
+		(window as any).__TAURI_INTERNALS__ = {};
+		invoke.mockResolvedValue({
+			workspaceRoot: "",
+			cwd: "",
+			appVersion: "0.0.2_pre",
+			appName: "Decline Dev",
+		});
+
+		const { syncDesktopWindowTitle } = await importFresh();
+		await syncDesktopWindowTitle();
+
+		expect(setTitle).toHaveBeenCalledWith("Decline Dev v0.0.2_pre");
 	});
 
 	it("leaves the title alone when the version is missing or the sidecar call fails", async () => {

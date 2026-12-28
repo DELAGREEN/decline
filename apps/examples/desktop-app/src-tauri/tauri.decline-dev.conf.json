@@ -1,0 +1,46 @@
+{
+	"$schema": "https://schema.tauri.app/config/2",
+	"productName": "Decline Dev",
+	"version": "0.0.2+pre",
+	"identifier": "bot.decline.app.dev",
+	"mainBinaryName": "decline-dev-app",
+	"app": {
+		"windows": [
+			{
+				"label": "main",
+				"title": "Decline Dev",
+				"width": 1500,
+				"height": 980,
+				"resizable": true,
+				"titleBarStyle": "Overlay",
+				"hiddenTitle": true,
+				"dragDropEnabled": false
+			}
+		]
+	},
+	"bundle": {
+		"shortDescription": "Decline Dev (test channel)",
+		"longDescription": "Decline Dev is the side-by-side test channel of Decline. It installs next to the stable app with its own binaries, data directory (~/.decline-dev) and Hub port, so trying a build never touches the installed Decline.",
+		"homepage": "https://github.com/DELAGREEN/decline",
+		"externalBin": [
+			"bin/decline-dev-cli"
+		],
+		"linux": {
+			"deb": {
+				"files": {
+					"/usr/share/metainfo": "linux/metainfo/decline-dev"
+				}
+			},
+			"rpm": {
+				"files": {
+					"/usr/share/metainfo": "linux/metainfo/decline-dev"
+				}
+			}
+		}
+	},
+	"plugins": {
+		"updater": {
+			"endpoints": []
+		}
+	}
+}

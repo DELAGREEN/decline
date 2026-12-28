@@ -11,6 +11,8 @@ export type ProcessContext = {
 	taskWorktreeRoot?: string;
 	platform?: string;
 	appVersion?: string;
+	/** Configured product name reported by the Tauri shell (`Decline`, `Decline Dev`, ...). */
+	appName?: string;
 	activeEnvironmentId?: string;
 	remoteEnvironment?: {
 		id: string;

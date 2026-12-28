@@ -101,6 +101,10 @@ struct AppContext {
     launch_cwd: String,
     workspace_root: String,
     resource_dir: PathBuf,
+    /// Configured `productName` (`Decline`, `Decline Dev`, ...). The backend
+    /// reports it so the webview titles the native window after the channel it
+    /// actually runs in.
+    product_name: String,
     /// Per-profile data directory handed to the bundled CLI and every child it
     /// spawns as `CLINE_DIR`; `None` keeps the shared `~/.cline` default.
     data_dir: Option<PathBuf>,
@@ -116,33 +120,51 @@ struct AppContext {
 /// `tauri.decline.conf.json`. Every other channel name keeps upstream
 /// behaviour (the shared `~/.cline` directory).
 const SIDE_BY_SIDE_PRODUCT_NAME: &str = "Decline";
-/// Data directory for that channel. It must not be `~/.cline`: the official
-/// install owns that directory together with its managed Hub daemon (lock
-/// records, auth token, event logs), and two channels sharing them would fight
-/// over which Hub binary runs. Settings and history come over through the
-/// explicit `import_from_cline` copy instead.
+/// Product name of the side-by-side development channel; see
+/// `tauri.decline-dev.conf.json`. Test builds are installed next to the stable
+/// Decline (own package, binaries, resource directory, desktop entry) and keep
+/// their own data directory and Hub port, so trying one can never touch the
+/// install used for real work.
+const DEV_CHANNEL_PRODUCT_NAME: &str = "Decline Dev";
+/// Data directories for the side-by-side channels. They must not be
+/// `~/.cline`: the official install owns that directory together with its
+/// managed Hub daemon (lock records, auth token, event logs), and two channels
+/// sharing them would fight over which Hub binary runs. Settings and history
+/// come over through the explicit `import_from_cline` copy instead.
 const SIDE_BY_SIDE_DATA_DIR_NAME: &str = ".decline";
+const DEV_CHANNEL_DATA_DIR_NAME: &str = ".decline-dev";
+
+fn profile_data_dir_name(product_name: Option<&str>) -> Option<&'static str> {
+    match product_name {
+        Some(SIDE_BY_SIDE_PRODUCT_NAME) => Some(SIDE_BY_SIDE_DATA_DIR_NAME),
+        Some(DEV_CHANNEL_PRODUCT_NAME) => Some(DEV_CHANNEL_DATA_DIR_NAME),
+        _ => None,
+    }
+}
 
 /// Resolves the `CLINE_DIR` override for a side-by-side channel.
 fn profile_data_dir(product_name: Option<&str>, home_dir: Option<PathBuf>) -> Option<PathBuf> {
-    if product_name != Some(SIDE_BY_SIDE_PRODUCT_NAME) {
-        return None;
-    }
-    home_dir.map(|home| home.join(SIDE_BY_SIDE_DATA_DIR_NAME))
+    let dir_name = profile_data_dir_name(product_name)?;
+    home_dir.map(|home| home.join(dir_name))
 }
 
-/// Hub port for the side-by-side channel. The official install owns the
+/// Hub ports for the side-by-side channels. The official install owns the
 /// default 25463 endpoint: a `hub ensure` probing it would either attach to
 /// Cline's daemon (which runs upstream code, without this fork's commands) or
 /// fail because its discovery record lives in another data directory. Giving
-/// the channel its own port makes its CLI start a private daemon instead.
+/// each channel its own port makes its CLI start a private daemon instead.
 const SIDE_BY_SIDE_HUB_PORT: u16 = 25464;
+const DEV_CHANNEL_HUB_PORT: u16 = 25465;
 
 fn profile_hub_port(product_name: Option<&str>) -> Option<u16> {
-    (product_name == Some(SIDE_BY_SIDE_PRODUCT_NAME)).then_some(SIDE_BY_SIDE_HUB_PORT)
+    match product_name {
+        Some(SIDE_BY_SIDE_PRODUCT_NAME) => Some(SIDE_BY_SIDE_HUB_PORT),
+        Some(DEV_CHANNEL_PRODUCT_NAME) => Some(DEV_CHANNEL_HUB_PORT),
+        _ => None,
+    }
 }
 
-/// Cline provider stage pinned for the side-by-side channel. The stage gates
+/// Cline provider stage pinned for the side-by-side channels. The stage gates
 /// the Cline provider, account, purchases, cloud sessions and connectors (see
 /// `clineProviderCapabilities`); `removed` retires everything bound to
 /// cline.bot, which a fork shipped without that service wants from the first
@@ -150,8 +172,11 @@ fn profile_hub_port(product_name: Option<&str>) -> Option<u16> {
 const SIDE_BY_SIDE_CLINE_PROVIDER_STAGE: &str = "removed";
 
 fn profile_cline_provider_stage(product_name: Option<&str>) -> Option<&'static str> {
-    (product_name == Some(SIDE_BY_SIDE_PRODUCT_NAME))
-        .then_some(SIDE_BY_SIDE_CLINE_PROVIDER_STAGE)
+    matches!(
+        product_name,
+        Some(SIDE_BY_SIDE_PRODUCT_NAME) | Some(DEV_CHANNEL_PRODUCT_NAME)
+    )
+    .then_some(SIDE_BY_SIDE_CLINE_PROVIDER_STAGE)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -647,26 +672,28 @@ fn spawn_desktop_backend_process(context: &AppContext) -> Result<Child, String> 
     if let Some(cli_path) = cli_path.as_ref() {
         command.env("CLINE_DESKTOP_CLI_PATH", cli_path);
     }
-    // The backend (and every CLI/Hub child it spawns) must read the same data
-    // directory the channel was launched with. An explicit CLINE_DIR from the
-    // user's environment wins over the profile default.
+    // The backend (and every CLI/Hub child it spawns) must read the data
+    // directory the channel was launched with. Side-by-side channels own their
+    // profile, so the value is set unconditionally: a channel launched from a
+    // shell spawned inside another channel (the agent's terminal panel exports
+    // that profile) would otherwise inherit the other profile's data.
     if let Some(data_dir) = context.data_dir.as_ref() {
-        if non_empty_env("CLINE_DIR").is_none() {
-            command.env("CLINE_DIR", data_dir);
-        }
+        command.env("CLINE_DIR", data_dir);
     }
     // `hub ensure` probes the default endpoint before starting a daemon, so
     // the channel must also point at its own port or it would knock on the
     // official install's Hub.
     if let Some(port) = context.hub_port {
-        if non_empty_env("CLINE_HUB_PORT").is_none() {
-            command.env("CLINE_HUB_PORT", port.to_string());
-        }
+        command.env("CLINE_HUB_PORT", port.to_string());
     }
     if let Some(stage) = context.cline_provider_stage {
-        if non_empty_env("CLINE_PROVIDER_STAGE").is_none() {
-            command.env("CLINE_PROVIDER_STAGE", stage);
-        }
+        command.env("CLINE_PROVIDER_STAGE", stage);
+    }
+    // The shared package.json version cannot tell the stable and dev channels
+    // apart, so the backend gets the product name separately for the window
+    // title ("Decline Dev v0.0.2_pre"). Internal to this shell — never inherited.
+    if !context.product_name.is_empty() {
+        command.env("CLINE_DESKTOP_PRODUCT_NAME", &context.product_name);
     }
     command
         .stdin(Stdio::null())
@@ -1708,6 +1735,11 @@ fn main() {
                 launch_cwd: launch_cwd.clone(),
                 workspace_root: workspace_root.clone(),
                 resource_dir: app.path().resource_dir()?,
+                product_name: app
+                    .config()
+                    .product_name
+                    .clone()
+                    .unwrap_or_else(|| app.package_info().name.clone()),
                 data_dir: profile_data_dir(
                     app.config().product_name.as_deref(),
                     app.path().home_dir().ok(),
@@ -1848,6 +1880,11 @@ mod tests {
             profile_data_dir(Some("Decline"), home.clone()),
             Some(PathBuf::from("/home/tester/.decline"))
         );
+        // The dev channel ships beside Decline and must not share its data.
+        assert_eq!(
+            profile_data_dir(Some("Decline Dev"), home.clone()),
+            Some(PathBuf::from("/home/tester/.decline-dev"))
+        );
         // Every upstream channel name keeps the shared ~/.cline default.
         assert_eq!(profile_data_dir(Some("Cline"), home.clone()), None);
         assert_eq!(profile_data_dir(Some("Cline Beta"), home.clone()), None);
@@ -1859,6 +1896,7 @@ mod tests {
     #[test]
     fn side_by_side_channel_gets_its_own_hub_port() {
         assert_eq!(profile_hub_port(Some("Decline")), Some(25464));
+        assert_eq!(profile_hub_port(Some("Decline Dev")), Some(25465));
         // Upstream channels keep the default 25463 endpoint.
         assert_eq!(profile_hub_port(Some("Cline")), None);
         assert_eq!(profile_hub_port(Some("Cline Beta")), None);
@@ -1869,6 +1907,10 @@ mod tests {
     fn side_by_side_channel_retires_the_cline_provider() {
         assert_eq!(
             profile_cline_provider_stage(Some("Decline")),
+            Some("removed")
+        );
+        assert_eq!(
+            profile_cline_provider_stage(Some("Decline Dev")),
             Some("removed")
         );
         // Upstream channels keep the remote flag in charge.

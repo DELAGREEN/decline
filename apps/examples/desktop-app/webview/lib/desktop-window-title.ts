@@ -3,15 +3,19 @@ import { productNameForVersion, STABLE_PRODUCT_NAME } from "@/lib/app-channel";
 import { rebrandText } from "@/lib/brand";
 import { desktopClient, isTauriAvailable } from "@/lib/desktop-client";
 
-// The native title is not part of the DOM pass, so the fork brand is applied
-// here too: the window reads "Decline v0.0.1_pre", not the upstream name.
 export const DEFAULT_DESKTOP_WINDOW_TITLE = rebrandText(STABLE_PRODUCT_NAME);
 
-export function buildDesktopWindowTitle(version: string | undefined): string {
+// The native title is not part of the DOM pass, so the fork brand is applied
+// here too: the window reads "Decline v0.0.1_pre", not the upstream name.
+// Side-by-side channels (Decline Dev) report their product name separately
+// because the shared package.json version cannot tell them apart.
+export function buildDesktopWindowTitle(
+	version: string | undefined,
+	productName?: string,
+): string {
 	const trimmed = version?.trim();
-	return trimmed
-		? rebrandText(`${productNameForVersion(trimmed)} v${trimmed}`)
-		: DEFAULT_DESKTOP_WINDOW_TITLE;
+	const name = productName?.trim() || productNameForVersion(trimmed);
+	return trimmed ? rebrandText(`${name} v${trimmed}`) : rebrandText(name);
 }
 
 /**
@@ -31,7 +35,9 @@ export async function syncDesktopWindowTitle(): Promise<void> {
 			return;
 		}
 		const { getCurrentWindow } = await import("@tauri-apps/api/window");
-		await getCurrentWindow().setTitle(buildDesktopWindowTitle(ctx.appVersion));
+		await getCurrentWindow().setTitle(
+			buildDesktopWindowTitle(ctx.appVersion, ctx.appName),
+		);
 	} catch {
 		// Keep the default static title if the sidecar or window API is unavailable.
 	}

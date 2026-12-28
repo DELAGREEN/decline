@@ -21,16 +21,44 @@ The upstream project is Apache-2.0 licensed (© Cline Bot Inc.) — see [LICENSE
 
 ## Runtime layout
 
-| | Official Cline | Decline |
-|---|---|---|
-| Data dir | `~/.cline` | `~/.decline` (`CLINE_DIR`) |
-| Local Hub | `127.0.0.1:25463` | `127.0.0.1:25464` (`CLINE_HUB_PORT`) |
-| App state | `~/.local/share/bot.cline.app` | `~/.local/share/bot.decline.app` |
-| Binary / CLI | `/usr/bin/cline-app`, `/usr/bin/cline-cli` | `/usr/bin/decline-app`, `/usr/bin/decline-cli` |
-| Resources | `/usr/lib/Cline` | `/usr/lib/Decline` |
-| Updates | upstream feed | disabled |
+| | Official Cline | Decline | Decline Dev (test channel) |
+|---|---|---|---|
+| Data dir | `~/.cline` | `~/.decline` (`CLINE_DIR`) | `~/.decline-dev` (`CLINE_DIR`) |
+| Local Hub | `127.0.0.1:25463` | `127.0.0.1:25464` (`CLINE_HUB_PORT`) | `127.0.0.1:25465` (`CLINE_HUB_PORT`) |
+| App state | `~/.local/share/bot.cline.app` | `~/.local/share/bot.decline.app` | `~/.local/share/bot.decline.app.dev` |
+| Binary / CLI | `/usr/bin/cline-app`, `/usr/bin/cline-cli` | `/usr/bin/decline-app`, `/usr/bin/decline-cli` | `/usr/bin/decline-dev-app`, `/usr/bin/decline-dev-cli` (or `~/.local/opt/decline-dev/usr/bin/…` for the per-user install) |
+| Resources | `/usr/lib/Cline` | `/usr/lib/Decline` | `/usr/lib/Decline Dev` |
+| Updates | upstream feed | disabled | disabled |
 
-The `CLINE_DIR`, `CLINE_HUB_PORT` and `CLINE_PROVIDER_STAGE` values are applied by the Rust shell (`src-tauri/src/main.rs`) to the desktop backend and inherited by every CLI/Hub child it spawns. Explicit user environment variables win over these profile defaults.
+The `CLINE_DIR`, `CLINE_HUB_PORT` and `CLINE_PROVIDER_STAGE` values are applied by the Rust shell (`src-tauri/src/main.rs`) to the desktop backend and inherited by every CLI/Hub child it spawns. Side-by-side channels own their profile: the shell sets these variables unconditionally (overriding anything inherited from the launching shell — e.g. a terminal panel spawned inside another channel exports that channel's profile), so a channel can never be pointed at another channel's data by accident. The bundled `decline-cli`/`decline-dev-cli` still honour explicit env variables when invoked directly.
+
+## Test channel (Decline Dev)
+
+Test builds ship as a separate channel that runs **next to** the installed Decline and cannot touch it: its own product name, identifier (`bot.decline.app.dev`), binaries (`decline-dev-app`/`decline-dev-cli`), resource directory (`/usr/lib/Decline Dev`), package (`decline-dev`), data directory (`~/.decline-dev`) and Hub port (25465). The window title reads `Decline Dev vX.Y.Z_pre`.
+
+Build the rpm (with `CLINE_DESKTOP_CLI_NAME=decline-dev-cli`, which names the bundled CLI and is compiled into the shell):
+
+```bash
+CLINE_DESKTOP_CLI_NAME=decline-dev-cli ./node_modules/.bin/tauri build \
+  --config src-tauri/tauri.decline-dev.conf.json
+```
+
+Install it either per-user (no root, recommended for tests):
+
+```bash
+./scripts/install-decline-dev.sh          # unpacks the rpm into ~/.local/opt/decline-dev
+                                          # and writes ~/.local/share/applications/decline-dev.desktop
+# launch from the menu ("Decline Dev") or ~/.local/opt/decline-dev/usr/bin/decline-dev-app
+```
+
+or as a separate system package (Tauri's rpm, `Name: decline-dev`; the `X.Y.Z+pre` version is fine for tests):
+
+```bash
+sudo dnf install './src-tauri/target/release/bundle/rpm/Decline Dev-<version>-1.x86_64.rpm'
+# remove with: sudo dnf remove decline-dev
+```
+
+Uninstalling the per-user copy: `rm -rf ~/.local/opt/decline-dev ~/.local/share/applications/decline-dev.desktop` (data stays in `~/.decline-dev`; delete it to reset).
 
 ## Building (Fedora, x86_64)
 
@@ -63,7 +91,7 @@ The repack script reuses the payload of the rpm Tauri produced, disables post-in
 
 - `dev` is the integration branch: work from any device lands there (short-lived feature branches merged into `dev` are fine). `main` is the release branch — it is only advanced by merging `dev` into it (plus the version bump of a release).
 - Typical loop: `git checkout dev && git pull` → commit → `git push origin dev`; when `dev` is ready: `git checkout main && git pull && git merge --ff-only dev && git push origin main`.
-- A release is: bump versions (`package.json` `X.Y.Z_pre`, `tauri.decline.conf.json` `X.Y.Z+pre`), build as above, tag `vX.Y.Z_pre`, push `main` + tag, then `gh release create vX.Y.Z_pre <rpm> --prerelease`.
+- A release is: bump versions (`package.json` `X.Y.Z_pre`, `tauri.decline.conf.json` and `tauri.decline-dev.conf.json` `X.Y.Z+pre`), build as above, tag `vX.Y.Z_pre`, push `main` + tag, then `gh release create vX.Y.Z_pre <rpm> --prerelease`.
 - On another device: `git clone https://github.com/DELAGREEN/decline.git && cd decline && git switch dev`. Authenticate with `gh auth login` or a fine-grained personal access token limited to this repository (`Contents: Read and write`).
 - Syncing upstream: `git fetch upstream && git merge upstream/main` (merge, not rebase — `main` is public). Upstream tags/branches are not kept in this fork; fetch them from the `upstream` remote when needed.
 - Actions are disabled in this fork.
@@ -73,9 +101,12 @@ The repack script reuses the payload of the rpm Tauri produced, disables post-in
 | Path (under `apps/examples/desktop-app/` unless noted) | Purpose |
 |---|---|
 | `src-tauri/tauri.decline.conf.json` | channel overlay: product name, identifier, version, window title, bundled CLI, updater off, rpm/deb metainfo |
+| `src-tauri/tauri.decline-dev.conf.json` | test-channel overlay (`Decline Dev`, `bot.decline.app.dev`, `decline-dev-app`/`decline-dev-cli`) |
 | `src-tauri/linux/metainfo/decline/` | AppStream metadata for the Decline package |
-| `src-tauri/src/main.rs` | Decline profile env (`CLINE_DIR`, `CLINE_HUB_PORT`, `CLINE_PROVIDER_STAGE`), `desktop_cli_name()` |
+| `src-tauri/linux/metainfo/decline-dev/` | AppStream metadata for the Decline Dev test channel |
+| `src-tauri/src/main.rs` | channel profiles (`CLINE_DIR`, `CLINE_HUB_PORT`, `CLINE_PROVIDER_STAGE`, `CLINE_DESKTOP_PRODUCT_NAME`), `desktop_cli_name()` |
 | `scripts/build-decline-rpm.sh` | re-stamps the rpm to the `package.json` (`X.Y.Z_pre`) label |
+| `scripts/install-decline-dev.sh` | installs the Decline Dev rpm into `~/.local/opt/decline-dev` with a user launcher (no root) |
 | `scripts/build-desktop-runtime.ts` | CLI binary name from `CLINE_DESKTOP_CLI_NAME` |
 | `sidecar/cline-import.ts` | copy settings/history from the original Cline install |
 | `sidecar/feature-flags.ts` | `CLINE_PROVIDER_STAGE` override |

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata for the side-by-side test channel. The launchable must
+  match the .desktop file tauri-bundler generates, which is named after
+  productName ("Decline Dev"). The channel installs beside the stable Decline
+  and keeps its data in ~/.decline-dev, so testing a build never touches the
+  install used for real work.
+-->
+<component type="desktop-application">
+	<id>bot.decline.app.dev</id>
+	<launchable type="desktop-id">Decline Dev.desktop</launchable>
+	<name>Decline Dev</name>
+	<summary>AI coding agent (Decline test channel)</summary>
+	<developer id="bot.cline">
+		<name>Cline Bot Inc.</name>
+	</developer>
+	<metadata_license>CC0-1.0</metadata_license>
+	<project_license>Apache-2.0</project_license>
+	<description>
+		<p>Decline Dev is the side-by-side test channel of Decline, a fork of Cline, the open source AI coding agent. It installs next to the stable Decline with its own binaries, data directory (~/.decline-dev) and Hub port, so trying a build never touches the install used for real work.</p>
+	</description>
+	<url type="homepage">https://github.com/DELAGREEN/decline</url>
+	<url type="bugtracker">https://github.com/DELAGREEN/decline/issues</url>
+	<content_rating type="oars-1.1" />
+</component>

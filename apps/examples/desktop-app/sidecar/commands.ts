@@ -2501,6 +2501,7 @@ export async function handleCommand(
 				binding.kind === "local" ? taskWorktreesRoot() : undefined,
 			platform: binding.remote?.platform ?? process.platform,
 			appVersion: packageJson.version,
+			appName: process.env.CLINE_DESKTOP_PRODUCT_NAME?.trim() || undefined,
 			runningSessionCount,
 			activeEnvironmentId: ctx.activeEnvironmentId,
 			remoteEnvironment:

@@ -93,6 +93,9 @@ export const RU_STRINGS: Record<string, string> = {
 	Account: "Аккаунт",
 	"Cline Account": "Аккаунт Cline",
 	"Local Models": "Локальные модели",
+	// Providers sub-page row (PROVIDER_SECTION_LABELS in settings/sections.ts);
+	// the sibling "Local" row is already covered by the entry further down.
+	BYOK: "Свой API-ключ",
 	Providers: "Провайдеры",
 	Provider: "Провайдер",
 	Voice: "Голос",

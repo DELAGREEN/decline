@@ -1069,6 +1069,42 @@ describe("AgentSidebar session organization", () => {
 		expect(gearOnGeneral.className.split(" ")).toContain("bg-surface-hover");
 	});
 
+	it("keeps the provider rows in the settings nav when the Cline account page is retired", async () => {
+		// Decline pins the Cline provider stage to `removed`: the Account page
+		// disappears, but BYOK/local providers are the only route left to
+		// provider settings and must stay in the expanded nav.
+		invoke.mockImplementation(async (command: string) => {
+			if (command === "get_feature_flags") {
+				return { flags: {}, clineProviderStage: { stage: "removed" } };
+			}
+			throw new Error("No Cline account auth token found");
+		});
+
+		await act(async () => {
+			root.render(
+				<AccountProvider>
+					<SidebarProvider>
+						<AgentSidebar
+							activeSessionId={null}
+							onHome={vi.fn()}
+							onSettingsSectionChange={vi.fn()}
+							sessionHistory={makeSessionHistory([], vi.fn())}
+							setView={vi.fn()}
+							settingsSection="Providers"
+							view="settings"
+						/>
+					</SidebarProvider>
+				</AccountProvider>,
+			);
+		});
+
+		await vi.waitFor(() => {
+			expect(container.querySelector('[aria-label="BYOK"]')).not.toBeNull();
+			expect(container.querySelector('[aria-label="Local"]')).not.toBeNull();
+		});
+		expect(container.querySelector('[aria-label="Cline Account"]')).toBeNull();
+	});
+
 	it("shows the desktop app version and connected Hub when the logo is hovered", async () => {
 		const onHome = vi.fn();
 		invoke.mockImplementation(async (command: string) => {

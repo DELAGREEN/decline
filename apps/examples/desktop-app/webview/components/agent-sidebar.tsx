@@ -209,6 +209,11 @@ function SettingsSectionNavigation({
 	const providerSections = capabilities.canUseClineProvider
 		? PROVIDER_SECTIONS
 		: PROVIDER_SECTIONS.filter((section) => section !== "Account");
+	// The group renders once, at the position of its first visible row: the
+	// Cline account page normally, BYOK/local providers once that page is
+	// retired. Anchoring on "Account" alone would drop the whole group — and
+	// with it the only route to provider settings — in the removed stage.
+	const firstProviderSection = providerSections[0];
 	const renderSectionButton = (section: SettingsSection) => {
 		const Icon = SETTINGS_SECTION_ICONS[section];
 		const label = settingsSectionLabel(section);
@@ -330,7 +335,9 @@ function SettingsSectionNavigation({
 					if (collapsed || !isProviderSection(section)) {
 						return renderSectionButton(section);
 					}
-					return section === "Account" ? renderProvidersGroup() : null;
+					return section === firstProviderSection
+						? renderProvidersGroup()
+						: null;
 				})}
 			{collapsed ? (
 				<>

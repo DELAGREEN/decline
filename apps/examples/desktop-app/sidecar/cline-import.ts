@@ -134,6 +134,43 @@ function sqlStringLiteral(value: string): string {
 }
 
 /**
+ * Opens a database with whichever SQLite driver the runtime has (Bun's
+ * `bun:sqlite`, Node's `node:sqlite`). Returns null when the file is not a
+ * usable SQLite database or the runtime has no driver, so callers can fall
+ * back to a plain file copy.
+ */
+function openSqliteDatabase(
+	path: string,
+	options: { readonly?: boolean } = {},
+): SqliteConnection | null {
+	const require = createRequire(import.meta.url);
+	try {
+		if (typeof (globalThis as { Bun?: unknown }).Bun !== "undefined") {
+			const { Database } = require("bun:sqlite") as {
+				Database: new (
+					path: string,
+					options?: { readonly?: boolean },
+				) => SqliteConnection;
+			};
+			return options.readonly
+				? new Database(path, { readonly: true })
+				: new Database(path);
+		}
+		const { DatabaseSync } = require(["node", ":sqlite"].join("")) as {
+			DatabaseSync: new (
+				path: string,
+				options?: { readOnly?: boolean },
+			) => SqliteConnection;
+		};
+		return options.readonly
+			? new DatabaseSync(path, { readOnly: true })
+			: new DatabaseSync(path);
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Copies one SQLite database as a self-contained snapshot. A plain file copy
  * of a live database can tear — the database and its WAL are two files written
  * at different moments — while VACUUM INTO reads through a transaction, folds
@@ -146,40 +183,18 @@ function snapshotSqliteDatabase(
 	targetPath: string,
 ): boolean {
 	rmSync(targetPath, { force: true });
-	const require = createRequire(import.meta.url);
+	const db = openSqliteDatabase(sourcePath, { readonly: true });
+	if (!db) {
+		return false;
+	}
 	try {
-		if (typeof (globalThis as { Bun?: unknown }).Bun !== "undefined") {
-			const { Database } = require("bun:sqlite") as {
-				Database: new (
-					path: string,
-					options?: { readonly?: boolean },
-				) => SqliteConnection;
-			};
-			const db = new Database(sourcePath, { readonly: true });
-			try {
-				db.exec("PRAGMA busy_timeout = 5000");
-				db.exec(`VACUUM INTO ${sqlStringLiteral(targetPath)}`);
-			} finally {
-				db.close?.();
-			}
-			return true;
-		}
-		const { DatabaseSync } = require(["node", ":sqlite"].join("")) as {
-			DatabaseSync: new (
-				path: string,
-				options?: { readOnly?: boolean },
-			) => SqliteConnection;
-		};
-		const db = new DatabaseSync(sourcePath, { readOnly: true });
-		try {
-			db.exec("PRAGMA busy_timeout = 5000");
-			db.exec(`VACUUM INTO ${sqlStringLiteral(targetPath)}`);
-		} finally {
-			db.close?.();
-		}
+		db.exec("PRAGMA busy_timeout = 5000");
+		db.exec(`VACUUM INTO ${sqlStringLiteral(targetPath)}`);
 		return true;
 	} catch {
 		return false;
+	} finally {
+		db.close?.();
 	}
 }
 
@@ -197,6 +212,161 @@ function copyDatabaseFile(sourcePath: string, targetPath: string): void {
 	if (existsSync(wal)) {
 		copyFileSync(wal, `${targetPath}-wal`);
 	}
+}
+
+/**
+ * Session manifests and the sessions database record absolute paths into the
+ * install that wrote them (`messages_path`, `compaction_path`, `transcript_path`,
+ * `hook_path`). Copied verbatim they still point at the source install, so this
+ * app would read — and append to — the original Cline's message files: two apps
+ * writing one conversation, each one dropping the other's turns. Rebasing them
+ * onto the target dir is what makes the imported history this install's own.
+ */
+function rebaseSourcePath(
+	value: string,
+	sourceDir: string,
+	targetDir: string,
+): string {
+	if (value === sourceDir) {
+		return targetDir;
+	}
+	for (const separator of ["/", "\\"]) {
+		const sourcePrefix = sourceDir.endsWith(separator)
+			? sourceDir
+			: `${sourceDir}${separator}`;
+		if (value.startsWith(sourcePrefix)) {
+			return `${targetDir}${value.slice(sourceDir.length)}`;
+		}
+	}
+	return value;
+}
+
+function rebaseJsonPaths(
+	value: unknown,
+	sourceDir: string,
+	targetDir: string,
+): unknown {
+	if (typeof value === "string") {
+		return rebaseSourcePath(value, sourceDir, targetDir);
+	}
+	if (Array.isArray(value)) {
+		return value.map((item) => rebaseJsonPaths(item, sourceDir, targetDir));
+	}
+	if (value && typeof value === "object") {
+		return Object.fromEntries(
+			Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+				key,
+				rebaseJsonPaths(item, sourceDir, targetDir),
+			]),
+		);
+	}
+	return value;
+}
+
+const SESSION_PATH_COLUMNS = [
+	"messages_path",
+	"transcript_path",
+	"hook_path",
+] as const;
+
+/** Rewrites session manifests that point into the source install. */
+function rebaseSessionManifests(sourceDir: string, targetDir: string): number {
+	const sessionsDir = join(targetDir, "data", "sessions");
+	let entries: string[];
+	try {
+		entries = readdirSync(sessionsDir);
+	} catch {
+		return 0;
+	}
+	let rewritten = 0;
+	for (const sessionId of entries) {
+		const manifestPath = join(sessionsDir, sessionId, `${sessionId}.json`);
+		if (!existsSync(manifestPath)) {
+			continue;
+		}
+		try {
+			const raw = readFileSync(manifestPath, "utf8");
+			if (!raw.includes(sourceDir)) {
+				continue;
+			}
+			const rebased = rebaseJsonPaths(JSON.parse(raw), sourceDir, targetDir);
+			writeFileSync(
+				manifestPath,
+				`${JSON.stringify(rebased, null, 2)}\n`,
+				"utf8",
+			);
+			rewritten += 1;
+		} catch {
+			// An unreadable manifest is left alone rather than failing the copy.
+		}
+	}
+	return rewritten;
+}
+
+/**
+ * Rewrites the path columns of the copied sessions database. The prefix match
+ * uses `substr`, not `LIKE`: the source path may contain `_` or `%`, which
+ * `LIKE` would treat as wildcards.
+ */
+function rebaseSessionDatabase(sourceDir: string, targetDir: string): boolean {
+	const databasePath = join(targetDir, "data", "db", "sessions.db");
+	if (!existsSync(databasePath)) {
+		return false;
+	}
+	// Only touch a real SQLite file: opening a placeholder (or any other file)
+	// makes SQLite side-create/drop a `-wal`, disturbing what was just copied.
+	try {
+		const header = readFileSync(databasePath)
+			.subarray(0, 16)
+			.toString("latin1");
+		if (header !== "SQLite format 3\u0000") {
+			return false;
+		}
+	} catch {
+		return false;
+	}
+	const db = openSqliteDatabase(databasePath);
+	if (!db) {
+		return false;
+	}
+	try {
+		db.exec("PRAGMA busy_timeout = 5000");
+		for (const separator of ["/", "\\"]) {
+			const sourcePrefix = sourceDir.endsWith(separator)
+				? sourceDir
+				: `${sourceDir}${separator}`;
+			const prefix = sqlStringLiteral(sourcePrefix);
+			const target = sqlStringLiteral(targetDir);
+			for (const column of SESSION_PATH_COLUMNS) {
+				try {
+					db.exec(
+						`UPDATE sessions SET ${column} = ${target} || substr(${column}, length(${prefix})) WHERE substr(${column}, 1, length(${prefix})) = ${prefix}`,
+					);
+				} catch {
+					// Column missing in older databases: nothing to rebase there.
+				}
+			}
+		}
+		return true;
+	} catch {
+		return false;
+	} finally {
+		db.close?.();
+	}
+}
+
+/**
+ * Makes an already copied install self-contained: manifests and the sessions
+ * database stop pointing at the original Cline directory. Safe to re-run.
+ */
+export function rebaseImportedSessionPaths(
+	options: Pick<ClineImportOptions, "sourceDir" | "targetDir" | "home"> = {},
+): { manifests: number; database: boolean } {
+	const { sourceDir, targetDir } = resolveImportDirs(options);
+	return {
+		manifests: rebaseSessionManifests(sourceDir, targetDir),
+		database: rebaseSessionDatabase(sourceDir, targetDir),
+	};
 }
 
 function readMarker(targetDir: string): ClineImportMarker | null {
@@ -254,9 +424,7 @@ function copyEntry(
 	if (stats.isDirectory()) {
 		let copied = false;
 		for (const name of readdirSync(sourcePath)) {
-			if (
-				SKIPPED_FILE_SUFFIXES.some((suffix) => name.endsWith(suffix))
-			) {
+			if (SKIPPED_FILE_SUFFIXES.some((suffix) => name.endsWith(suffix))) {
 				counters.skippedFiles += 1;
 				continue;
 			}
@@ -332,6 +500,12 @@ export function importClineData(
 			copiedEntries.push(entry);
 		}
 	}
+
+	// Manifests and the sessions database carry absolute paths into the source
+	// install; without rebasing, this app would keep reading and appending to
+	// the original Cline's message files.
+	rebaseSessionManifests(sourceDir, targetDir);
+	rebaseSessionDatabase(sourceDir, targetDir);
 
 	const marker: ClineImportMarker = {
 		sourceDir,

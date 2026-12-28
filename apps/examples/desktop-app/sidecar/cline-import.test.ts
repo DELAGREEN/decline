@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	importClineData,
 	readClineImportStatus,
+	rebaseImportedSessionPaths,
 	resolveImportDirs,
 } from "./cline-import";
 
@@ -152,16 +153,18 @@ describe("cline-import – copying the original Cline install", () => {
 				"utf8",
 			),
 		).toContain("plusvibeapi");
-		expect(readFileSync(path.join(targetDir, "data/db/sessions.db"), "utf8")).toBe(
-			"sqlite",
-		);
+		expect(
+			readFileSync(path.join(targetDir, "data/db/sessions.db"), "utf8"),
+		).toBe("sqlite");
 	});
 
 	it("snapshots real SQLite databases and drops stale WAL/SHM beside them", () => {
 		const { DatabaseSync } = createRequire(import.meta.url)(
 			["node", ":sqlite"].join(""),
 		) as {
-			DatabaseSync: new (path: string) => {
+			DatabaseSync: new (
+				path: string,
+			) => {
 				exec(sql: string): void;
 				prepare(sql: string): { get(): unknown };
 				close(): void;
@@ -227,6 +230,151 @@ describe("cline-import – copying the original Cline install", () => {
 		expect(() =>
 			importClineData({ sourceDir: path.join(root, "nope"), targetDir }),
 		).toThrow(/No Cline data/);
+	});
+
+	it("rebases session manifest paths so the copy stops writing the source install", () => {
+		writeSourceFile(
+			sourceDir,
+			"data/sessions/s1/s1.json",
+			JSON.stringify(
+				{
+					session_id: "s1",
+					cwd: "/work/project",
+					workspace_root: "/work/project",
+					messages_path: path.join(
+						sourceDir,
+						"data/sessions/s1/s1.messages.json",
+					),
+					compaction_path: path.join(
+						sourceDir,
+						"data/sessions/s1/s1.compaction.json",
+					),
+					metadata: {
+						notes: "kept as is",
+						nested: { messagesPath: path.join(sourceDir, "other.json") },
+					},
+				},
+				null,
+				2,
+			),
+		);
+
+		importClineData({ sourceDir, targetDir });
+
+		const manifest = JSON.parse(
+			readFileSync(path.join(targetDir, "data/sessions/s1/s1.json"), "utf8"),
+		) as {
+			cwd: string;
+			workspace_root: string;
+			messages_path: string;
+			compaction_path: string;
+			metadata: { notes: string; nested: { messagesPath: string } };
+		};
+		expect(manifest.messages_path).toBe(
+			path.join(targetDir, "data/sessions/s1/s1.messages.json"),
+		);
+		expect(manifest.compaction_path).toBe(
+			path.join(targetDir, "data/sessions/s1/s1.compaction.json"),
+		);
+		expect(manifest.metadata.nested.messagesPath).toBe(
+			path.join(targetDir, "other.json"),
+		);
+		// Project paths are not install paths and must survive untouched.
+		expect(manifest.cwd).toBe("/work/project");
+		expect(manifest.workspace_root).toBe("/work/project");
+		expect(manifest.metadata.notes).toBe("kept as is");
+	});
+
+	it("rebases the sessions database paths onto the imported copy", () => {
+		const { DatabaseSync } = createRequire(import.meta.url)(
+			["node", ":sqlite"].join(""),
+		) as {
+			DatabaseSync: new (
+				path: string,
+			) => {
+				exec(sql: string): void;
+				prepare(sql: string): { all(): unknown[] };
+				close(): void;
+			};
+		};
+		rmSync(path.join(sourceDir, "data/db/sessions.db"), { force: true });
+		rmSync(path.join(sourceDir, "data/db/sessions.db-wal"), { force: true });
+		rmSync(path.join(sourceDir, "data/db/sessions.db-shm"), { force: true });
+		const sourceDb = new DatabaseSync(
+			path.join(sourceDir, "data/db/sessions.db"),
+		);
+		sourceDb.exec(
+			"CREATE TABLE sessions (session_id TEXT PRIMARY KEY, messages_path TEXT, transcript_path TEXT, hook_path TEXT);",
+		);
+		sourceDb.exec(
+			`INSERT INTO sessions VALUES ('s1', '${path.join(sourceDir, "data/sessions/s1/s1.messages.json")}', '${path.join(sourceDir, "data/sessions/s1/s1.transcript.jsonl")}', '${path.join(sourceDir, "hooks/s1.json")}');`,
+		);
+		sourceDb.exec(
+			"INSERT INTO sessions VALUES ('s2', '/elsewhere/s2.messages.json', '', '');",
+		);
+		sourceDb.close();
+
+		importClineData({ sourceDir, targetDir });
+
+		const restoredDb = new DatabaseSync(
+			path.join(targetDir, "data/db/sessions.db"),
+		);
+		const rows = restoredDb
+			.prepare(
+				"SELECT session_id, messages_path, transcript_path, hook_path FROM sessions ORDER BY session_id",
+			)
+			.all() as Array<Record<string, string>>;
+		restoredDb.close();
+		expect(rows).toEqual([
+			{
+				session_id: "s1",
+				messages_path: path.join(
+					targetDir,
+					"data/sessions/s1/s1.messages.json",
+				),
+				transcript_path: path.join(
+					targetDir,
+					"data/sessions/s1/s1.transcript.jsonl",
+				),
+				hook_path: path.join(targetDir, "hooks/s1.json"),
+			},
+			{
+				session_id: "s2",
+				messages_path: "/elsewhere/s2.messages.json",
+				transcript_path: "",
+				hook_path: "",
+			},
+		]);
+	});
+
+	it("repairs an already imported copy that still points at the source install", () => {
+		// An import performed before the rebase existed: the copied manifest
+		// still names the source install's message file.
+		writeSourceFile(
+			targetDir,
+			"data/sessions/s1/s1.json",
+			JSON.stringify({
+				session_id: "s1",
+				messages_path: path.join(
+					sourceDir,
+					"data/sessions/s1/s1.messages.json",
+				),
+			}),
+		);
+
+		const result = rebaseImportedSessionPaths({ sourceDir, targetDir });
+
+		expect(result.manifests).toBe(1);
+		const manifest = JSON.parse(
+			readFileSync(path.join(targetDir, "data/sessions/s1/s1.json"), "utf8"),
+		) as { messages_path: string };
+		expect(manifest.messages_path).toBe(
+			path.join(targetDir, "data/sessions/s1/s1.messages.json"),
+		);
+		// Second run has nothing left to rewrite.
+		expect(rebaseImportedSessionPaths({ sourceDir, targetDir }).manifests).toBe(
+			0,
+		);
 	});
 
 	it("defaults the source to ~/.cline", () => {

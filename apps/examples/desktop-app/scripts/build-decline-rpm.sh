@@ -3,7 +3,7 @@
 #
 # Tauri requires a semver `version` in tauri.conf.json and semver forbids "_",
 # while rpm forbids "-" in its Version field. The bundle is therefore built as
-# "0.0.1+pre" and re-stamped here as "0.0.1_pre" from the payload of that very
+# "X.Y.Z+pre" and re-stamped here as "X.Y.Z_pre" from the payload of that very
 # same rpm, so dnf/rpm and the app both report the underscore label.
 #
 # Usage: scripts/build-decline-rpm.sh [public-version]
@@ -11,7 +11,7 @@ set -euo pipefail
 
 APP_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RPM_OUT="$APP_ROOT/src-tauri/target/release/bundle/rpm"
-PUBLIC_VERSION="${1:-0.0.1_pre}"
+PUBLIC_VERSION="${1:-$(node -p "require('$APP_ROOT/package.json').version")}"
 TAURI_VERSION="$(node -p "require('$APP_ROOT/src-tauri/tauri.decline.conf.json').version")"
 SOURCE_RPM="$RPM_OUT/Decline-${TAURI_VERSION}-1.x86_64.rpm"
 

@@ -17,7 +17,7 @@ The upstream project is Apache-2.0 licensed (© Cline Bot Inc.) — see [LICENSE
 - **Import rebases paths.** Imported session manifests (`messages_path`, `compaction_path`, …) and the `sessions` database (`messages_path`, `transcript_path`, `hook_path`) carry absolute paths of the source install. The import rewrites `<source>/…` → `<target>/…` (`rebaseSessionManifests`, `rebaseSessionDatabase`, exported as `rebaseImportedSessionPaths` for repairs); without that Decline kept reading and appending to the original Cline's message files, so both apps wrote one conversation and chats looked lost when switching between them. `~/.cline` itself is only ever read.
 - **cline.bot services are disabled.** The Decline profile pins the upstream Cline provider stage to `removed` (`CLINE_PROVIDER_STAGE=removed` in `src-tauri/src/main.rs`, read by `sidecar/feature-flags.ts`), which retires the Cline/ClinePass providers, account page, credit purchases, Cline Cloud tasks, connectors and Cline sign-in. Settings navigation, the sidebar account row, the onboarding card and the welcome notice are gated on the same capability.
 - **Rebranding.** User-visible copy renders as “Decline” via `webview/lib/brand.ts` (`rebrandText`, applied by the DOM pass and to the native window title). Links, the “Cline Bot Inc.” license attribution, and lowercase identifiers/commands (`cline-cli`, `cline doctor fix`, `cline_mcp_settings.json`, `~/.cline`) are deliberately left untouched.
-- **Own channel and versioning.** `productName: Decline`, `identifier: bot.decline.app`, `mainBinaryName: decline-app`, bundled CLI `bin/decline-cli`, version `0.0.1_pre`, auto-update disabled (`plugins.updater.endpoints: []`).
+- **Own channel and versioning.** `productName: Decline`, `identifier: bot.decline.app`, `mainBinaryName: decline-app`, bundled CLI `bin/decline-cli`, public version label from `apps/examples/desktop-app/package.json` (`X.Y.Z_pre`, currently `0.0.2_pre`), auto-update disabled (`plugins.updater.endpoints: []`).
 
 ## Runtime layout
 
@@ -48,14 +48,14 @@ Then, from `apps/examples/desktop-app/`:
 bun install                        # once; needs the full monorepo checkout
 CLINE_DESKTOP_CLI_NAME=decline-cli ./node_modules/.bin/tauri build \
   --config src-tauri/tauri.decline.conf.json
-./scripts/build-decline-rpm.sh     # -> bundle/rpm/Decline-0.0.1_pre-1.x86_64.rpm
+./scripts/build-decline-rpm.sh     # -> bundle/rpm/Decline-<version>-1.x86_64.rpm
 ```
 
 `CLINE_DESKTOP_CLI_NAME=decline-cli` is required: it names the bundled CLI (`bin/decline-cli`) and is compiled into the Rust shell, so the package never installs over `/usr/bin/cline-cli`.
 
 ### Why two version strings
 
-`tauri.conf.json` must carry a **semver** version, and semver has no underscore — so the Tauri overlay uses `0.0.1+pre`. The public label with an underscore lives in `apps/examples/desktop-app/package.json` (`0.0.1_pre`, shown by *Settings → About* and used as `appVersion`), and `scripts/build-decline-rpm.sh` re-stamps the rpm from `0.0.1+pre` to `Version: 0.0.1_pre` (rpm allows `_` but not `-`). The `.deb`/AppImage stay at `0.0.1+pre` (Debian policy forbids `_`).
+`tauri.conf.json` must carry a **semver** version, and semver has no underscore — so the Tauri overlay uses `X.Y.Z+pre`. The public label with an underscore lives in `apps/examples/desktop-app/package.json` (`X.Y.Z_pre`, shown by *Settings → About* and used as `appVersion`), and `scripts/build-decline-rpm.sh` re-stamps the rpm from `X.Y.Z+pre` to `Version: X.Y.Z_pre` (rpm allows `_` but not `-`). The `.deb`/AppImage stay at `X.Y.Z+pre` (Debian policy forbids `_`).
 
 The repack script reuses the payload of the rpm Tauri produced, disables post-install processing (`__os_install_post`) — `strip` would corrupt the Bun-compiled CLI — and keeps the same `Requires` (gtk3, webkit2gtk4.1, libappindicator3).
 
@@ -72,7 +72,7 @@ The repack script reuses the payload of the rpm Tauri produced, disables post-in
 | `src-tauri/tauri.decline.conf.json` | channel overlay: product name, identifier, version, window title, bundled CLI, updater off, rpm/deb metainfo |
 | `src-tauri/linux/metainfo/decline/` | AppStream metadata for the Decline package |
 | `src-tauri/src/main.rs` | Decline profile env (`CLINE_DIR`, `CLINE_HUB_PORT`, `CLINE_PROVIDER_STAGE`), `desktop_cli_name()` |
-| `scripts/build-decline-rpm.sh` | re-stamps the rpm to the `0.0.1_pre` label |
+| `scripts/build-decline-rpm.sh` | re-stamps the rpm to the `package.json` (`X.Y.Z_pre`) label |
 | `scripts/build-desktop-runtime.ts` | CLI binary name from `CLINE_DESKTOP_CLI_NAME` |
 | `sidecar/cline-import.ts` | copy settings/history from the original Cline install |
 | `sidecar/feature-flags.ts` | `CLINE_PROVIDER_STAGE` override |

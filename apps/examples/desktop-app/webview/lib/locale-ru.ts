@@ -172,6 +172,15 @@ export const RU_STRINGS: Record<string, string> = {
 	"Delete session?": "Удалить сессию?",
 	"Delete Session?": "Удалить сессию?",
 	"Delete session": "Удалить сессию",
+	// ── Sidebar folders ───────────────────────────────────────────────
+	Folders: "Папки",
+	"New folder": "Новая папка",
+	"Folder name": "Название папки",
+	"Move to folder": "Переместить в папку",
+	"Remove from folder": "Убрать из папки",
+	"Delete folder": "Удалить папку",
+	"Move failed": "Не удалось переместить",
+	"Drop here to remove from folder": "Перетащите сюда, чтобы убрать из папки",
 	"The session could not be removed from local history.":
 		"Не удалось удалить сессию из локальной истории.",
 	"Save title": "Сохранить заголовок",
@@ -933,6 +942,10 @@ export const RU_PATTERNS: RuPattern[] = [
 	{
 		pattern: /^Sort sessions: Time$/,
 		replace: "Сортировка сессий: по времени",
+	},
+	{
+		pattern: /^Folder actions: (.+)$/,
+		replace: "Действия с папкой: $1",
 	},
 	{
 		pattern: /^Sort sessions: Project$/,

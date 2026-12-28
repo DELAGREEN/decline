@@ -15,6 +15,7 @@ import type {
 	UseSessionHistoryResult,
 } from "@/hooks/use-session-history";
 import { MODEL_SELECTION_STORAGE_KEY } from "@/lib/model-selection";
+import { SESSION_FOLDERS_STORAGE_KEY } from "@/lib/session-folders";
 import { TASK_WORKTREE_DELETE_WARNING } from "@/lib/work-in-selection";
 import { registerTaskWorktreeRoot } from "@/lib/workspace-paths";
 
@@ -51,6 +52,7 @@ function makeSessionHistory(
 		mayHaveMoreSessions?: boolean;
 		hasLoadedHistory?: boolean;
 		isLoadingMore?: boolean;
+		setThreadFolder?: ReturnType<typeof vi.fn>;
 	} = {},
 ): UseSessionHistoryResult {
 	return {
@@ -65,6 +67,7 @@ function makeSessionHistory(
 		openThread: vi.fn(),
 		pendingAction: null,
 		renameThread: vi.fn(),
+		setThreadFolder: options.setThreadFolder ?? vi.fn(),
 		threads,
 		unreadSessionIds: new Set<string>(),
 	} as unknown as UseSessionHistoryResult;
@@ -1574,5 +1577,202 @@ describe("AgentSidebar session organization", () => {
 		expect(
 			container.querySelector('[aria-label="Settings"]')?.textContent,
 		).toContain("Settings");
+	});
+});
+
+describe("AgentSidebar session folders", () => {
+	function dragEvent(threadId: string) {
+		const event = new Event("dragstart", { bubbles: true, cancelable: true });
+		const setDragImage = vi.fn();
+		Object.defineProperty(event, "dataTransfer", {
+			value: {
+				dropEffect: "none",
+				effectAllowed: "all",
+				getData: (format: string) => (format === "text/plain" ? threadId : ""),
+				setData: vi.fn(),
+				setDragImage,
+			},
+		});
+		return { event, setDragImage };
+	}
+
+	async function renderSidebar(
+		threads: SessionThread[],
+		options: { setThreadFolder?: ReturnType<typeof vi.fn> } = {},
+	) {
+		const history = makeSessionHistory(threads, vi.fn(), options);
+		await act(async () => {
+			root.render(
+				<SidebarProvider>
+					<AgentSidebar
+						activeSessionId={null}
+						onHome={vi.fn()}
+						onSettingsSectionChange={vi.fn()}
+						sessionHistory={history}
+						setView={vi.fn()}
+						settingsSection="General"
+						view="chat"
+					/>
+				</SidebarProvider>,
+			);
+		});
+		return history;
+	}
+
+	function storedFolders(): Array<{ id: string; name: string }> {
+		return JSON.parse(
+			window.localStorage.getItem(SESSION_FOLDERS_STORAGE_KEY) ?? "[]",
+		) as Array<{ id: string; name: string }>;
+	}
+
+	it("creates a folder from the header and keeps it in the profile", async () => {
+		await renderSidebar([makeThread("alpha", 1)]);
+
+		await click(
+			container.querySelector('[aria-label="New folder"]') as Element,
+		);
+		const input = await vi.waitFor(() => {
+			const field = container.querySelector<HTMLInputElement>(
+				'input[aria-label="Folder name"]',
+			);
+			expect(field).not.toBeNull();
+			return field as HTMLInputElement;
+		});
+		expect(input.value).toBe("New folder");
+
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(
+				HTMLInputElement.prototype,
+				"value",
+			)?.set;
+			setter?.call(input, "Work");
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => {
+			input.dispatchEvent(
+				new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+			);
+		});
+
+		await vi.waitFor(() => {
+			expect(container.querySelector("[data-session-folder]")).not.toBeNull();
+		});
+		expect(storedFolders().map((folder) => folder.name)).toEqual(["Work"]);
+		expect(
+			container.querySelector(
+				`[data-session-folder="${storedFolders()[0]?.id}"]`,
+			)?.textContent,
+		).toContain("Work");
+	});
+
+	it("moves a dragged session into a folder", async () => {
+		window.localStorage.setItem(
+			SESSION_FOLDERS_STORAGE_KEY,
+			JSON.stringify([{ id: "folder_work", name: "Work" }]),
+		);
+		const thread = makeThread("alpha", 1);
+		const setThreadFolder = vi.fn(async () => true);
+		await renderSidebar([thread], { setThreadFolder });
+
+		const folderRow = await vi.waitFor(() => {
+			const row = container.querySelector(
+				'[data-session-folder="folder_work"]',
+			);
+			expect(row).not.toBeNull();
+			return row as Element;
+		});
+		const draggable = sessionRow(thread.title).closest('[draggable="true"]');
+		expect(draggable).not.toBeNull();
+
+		const { event: dragStart, setDragImage } = dragEvent(thread.id);
+		await act(async () => {
+			draggable?.dispatchEvent(dragStart);
+			folderRow.dispatchEvent(
+				new Event("dragover", { bubbles: true, cancelable: true }),
+			);
+			const drop = new Event("drop", { bubbles: true, cancelable: true });
+			Object.defineProperty(drop, "dataTransfer", {
+				value: (dragStart as unknown as { dataTransfer: DataTransfer })
+					.dataTransfer,
+			});
+			folderRow.dispatchEvent(drop);
+		});
+
+		// The ghost WebKit would snapshot from the row is replaced by a styled
+		// chip carrying the session title (otherwise it renders white on white).
+		expect(setDragImage).toHaveBeenCalledTimes(1);
+		const ghost = setDragImage.mock.calls[0]?.[0] as HTMLElement;
+		expect(ghost.textContent).toBe(thread.title);
+
+		await vi.waitFor(() => {
+			expect(setThreadFolder).toHaveBeenCalledWith(thread.id, "folder_work");
+		});
+	});
+
+	it("lists a foldered session only inside its folder", async () => {
+		window.localStorage.setItem(
+			SESSION_FOLDERS_STORAGE_KEY,
+			JSON.stringify([{ id: "folder_work", name: "Work" }]),
+		);
+		const foldered = { ...makeThread("alpha", 1), folder: "folder_work" };
+		const plain = makeThread("beta", 2);
+		await renderSidebar([foldered, plain]);
+
+		const list = await vi.waitFor(() => {
+			const node = container.querySelector(
+				'[data-session-folder-list="folder_work"]',
+			);
+			expect(node).not.toBeNull();
+			return node as Element;
+		});
+		expect(list.textContent).toContain(foldered.title);
+		expect(list.textContent).not.toContain(plain.title);
+		expect(
+			container.querySelector('[data-session-folder="folder_work"]')
+				?.textContent,
+		).toContain("1");
+		expect(
+			[...container.querySelectorAll("button")].filter(
+				(button) =>
+					button.querySelector("span")?.textContent === foldered.title,
+			),
+		).toHaveLength(1);
+	});
+
+	it("deletes a folder and returns its sessions to the plain list", async () => {
+		window.localStorage.setItem(
+			SESSION_FOLDERS_STORAGE_KEY,
+			JSON.stringify([{ id: "folder_work", name: "Work" }]),
+		);
+		const foldered = { ...makeThread("alpha", 1), folder: "folder_work" };
+		const setThreadFolder = vi.fn(async () => true);
+		await renderSidebar([foldered], { setThreadFolder });
+
+		const actions = await vi.waitFor(() => {
+			const button = container.querySelector(
+				'[aria-label="Folder actions: Work"]',
+			);
+			expect(button).not.toBeNull();
+			return button as Element;
+		});
+		await click(actions);
+		const deleteItem = await vi.waitFor(() => {
+			const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+				(node) => node.textContent?.includes("Delete folder"),
+			);
+			expect(item).toBeDefined();
+			return item as Element;
+		});
+		await click(deleteItem);
+
+		await vi.waitFor(() => {
+			expect(
+				container.querySelector('[data-session-folder="folder_work"]'),
+			).toBeNull();
+		});
+		expect(storedFolders()).toEqual([]);
+		await vi.waitFor(() => {
+			expect(setThreadFolder).toHaveBeenCalledWith(foldered.id, null);
+		});
 	});
 });

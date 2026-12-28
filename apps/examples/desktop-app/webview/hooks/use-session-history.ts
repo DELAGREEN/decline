@@ -12,6 +12,8 @@ import type {
 	SessionMetadata,
 } from "@/lib/session-history";
 import {
+	FOLDER_METADATA_KEY,
+	getSessionMetadataFolder,
 	getSessionMetadataGitBranch,
 	getSessionMetadataIsScheduled,
 	getSessionMetadataPinned,
@@ -44,6 +46,8 @@ export interface SessionThread {
 	totalCostUsd?: number;
 	status: SessionHistoryStatus;
 	pinned?: boolean;
+	/** Sidebar folder id the session was moved into (session metadata `folder`). */
+	folder?: string;
 	isScheduled: boolean;
 	/** Raw start timestamp; the sidebar labels un-numbered scheduled runs with it. */
 	startedAt?: string;
@@ -327,6 +331,7 @@ function toThread(session: SessionHistoryItem): SessionThread {
 		gitBranch: getSessionMetadataGitBranch(session.metadata) || undefined,
 		status: normalizeDiscoveredStatus(session.status, session.prompt),
 		pinned: getSessionMetadataPinned(session.metadata),
+		folder: getSessionMetadataFolder(session.metadata) ?? undefined,
 		isScheduled: getSessionMetadataIsScheduled(session.metadata),
 		startedAt: session.startedAt?.trim() || undefined,
 		scheduleId: schedule.scheduleId,
@@ -1650,6 +1655,82 @@ export function useSessionHistory({
 		[getSessionByThreadId, onUpdateSessionMetadata, scheduleRefresh],
 	);
 
+	// Moving a session between sidebar folders is a drag gesture like pinning:
+	// apply locally, write the `folder` metadata through the shared command and
+	// roll back the row if the write fails.
+	const setThreadFolder = useCallback(
+		async (threadId: string, folderId: string | null) => {
+			const previous =
+				threadsRef.current.find((thread) => thread.id === threadId)?.folder ??
+				null;
+			const applyFolder = (next: string | null) => {
+				const folder = next ?? undefined;
+				setThreads((current) =>
+					updateThreadById(current, threadId, (thread) =>
+						thread.folder === folder ? thread : { ...thread, folder },
+					),
+				);
+				setSessions((current) =>
+					updateSessionById(current, threadId, (session) => ({
+						...session,
+						metadata: {
+							...(session.metadata ?? {}),
+							[FOLDER_METADATA_KEY]: folder,
+						},
+					})),
+				);
+			};
+
+			applyFolder(folderId);
+			try {
+				const sourceSession = getSessionByThreadId(threadId);
+				if (!sourceSession) return false;
+				await desktopClient.invoke("update_chat_session_metadata", {
+					environmentId:
+						sourceSession?.environmentId ?? LOCAL_WORKSPACE_ENVIRONMENT_ID,
+					sessionId: sourceSession?.sessionId,
+					metadata: { [FOLDER_METADATA_KEY]: folderId },
+				});
+				onUpdateSessionMetadata?.(
+					sourceSession.sessionId,
+					{
+						...(sourceSession?.metadata ?? {}),
+						[FOLDER_METADATA_KEY]: folderId ?? undefined,
+					},
+					sourceSession.environmentId,
+				);
+				scheduleRefresh(HISTORY_FAST_REFRESH_DELAY_MS);
+				return true;
+			} catch (error) {
+				setThreads((current) =>
+					updateThreadById(current, threadId, (thread) => ({
+						...thread,
+						folder: previous ?? undefined,
+					})),
+				);
+				setSessions((current) =>
+					updateSessionById(current, threadId, (session) => ({
+						...session,
+						metadata: {
+							...(session.metadata ?? {}),
+							[FOLDER_METADATA_KEY]: previous ?? undefined,
+						},
+					})),
+				);
+				toast({
+					variant: "destructive",
+					title: "Move failed",
+					description:
+						error instanceof Error
+							? error.message
+							: "The session could not be updated.",
+				});
+				return false;
+			}
+		},
+		[getSessionByThreadId, onUpdateSessionMetadata, scheduleRefresh],
+	);
+
 	const forkThread = useCallback(
 		async (threadId: string) => {
 			const thread = threadsRef.current.find((item) => item.id === threadId);
@@ -1892,6 +1973,7 @@ export function useSessionHistory({
 		refreshSessions,
 		renameThread,
 		requestUsage,
+		setThreadFolder,
 		setThreadPinned,
 		deleteThread,
 		forkThread,

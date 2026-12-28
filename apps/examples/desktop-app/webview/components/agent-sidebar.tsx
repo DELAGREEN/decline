@@ -11,12 +11,15 @@ import {
 	ArrowRight,
 	Blocks,
 	Bug,
+	Check,
 	ChevronDown,
 	CircleUserRound,
 	Clock3,
 	Cloud,
 	Cpu,
 	Filter,
+	Folder,
+	FolderPlus,
 	FolderTree,
 	GitFork,
 	Import,
@@ -24,6 +27,7 @@ import {
 	Keyboard,
 	Loader2,
 	Mic,
+	MoreHorizontal,
 	Network,
 	PanelLeftOpen,
 	Pencil,
@@ -36,9 +40,12 @@ import {
 	SlidersHorizontal,
 	Store,
 	Trash2,
+	X,
 } from "lucide-react";
 import {
+	type DragEvent,
 	Fragment,
+	type HTMLAttributes,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -64,11 +71,16 @@ import {
 	ContextMenu,
 	ContextMenuContent,
 	ContextMenuItem,
+	ContextMenuSeparator,
+	ContextMenuSub,
+	ContextMenuSubContent,
+	ContextMenuSubTrigger,
 	ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
+	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuRadioGroup,
 	DropdownMenuRadioItem,
@@ -110,6 +122,14 @@ import {
 import { desktopClient } from "@/lib/desktop-client";
 import { formatAccelerator, useKeybindings } from "@/lib/keybindings";
 import {
+	createFolderId,
+	nextFolderName,
+	partitionThreadsByFolder,
+	readSessionFoldersFromWindow,
+	type SessionFolder,
+	writeSessionFoldersToWindow,
+} from "@/lib/session-folders";
+import {
 	ALL_SESSION_SOURCES,
 	filterSessionsBySource,
 	getSessionSourceLabel,
@@ -138,6 +158,39 @@ type AppView = "chat" | "sessions" | "settings";
 const filterOptions = ["All", "Running"] as const;
 type FilterOption = (typeof filterOptions)[number];
 type SessionCategory = "pinned" | "scheduled" | "tasks";
+
+/** Drop target key for the "remove from folder" row shown while dragging. */
+const NO_FOLDER_DROP_TARGET = "__no_folder__";
+
+/**
+ * WebKitGTK snapshots the dragged row for its drag image without the page's
+ * theme, so the default ghost is white text on white — unreadable. Hand it a
+ * small self-styled chip (inline styles, off-screen) instead: it is readable in
+ * both themes and carries only the session title.
+ */
+function createSessionDragImage(title: string): HTMLElement {
+	const ghost = document.createElement("div");
+	ghost.textContent = title;
+	Object.assign(ghost.style, {
+		position: "fixed",
+		top: "-1000px",
+		left: "-1000px",
+		maxWidth: "260px",
+		overflow: "hidden",
+		whiteSpace: "nowrap",
+		textOverflow: "ellipsis",
+		padding: "6px 12px",
+		borderRadius: "8px",
+		border: "1px solid rgba(255, 255, 255, 0.16)",
+		backgroundColor: "#26262b",
+		color: "#ececf1",
+		boxShadow: "0 8px 24px rgba(0, 0, 0, 0.35)",
+		font: "500 13px/1.25 system-ui, -apple-system, 'Segoe UI', sans-serif",
+		pointerEvents: "none",
+		zIndex: "-1",
+	});
+	return ghost;
+}
 type DesktopProcessContext = {
 	appVersion?: unknown;
 	hub?: {
@@ -407,6 +460,7 @@ export function AgentSidebar({
 		openThread: openHistoryThread,
 		pendingAction,
 		renameThread,
+		setThreadFolder,
 		setThreadPinned,
 		threads,
 		unreadSessionIds,
@@ -419,6 +473,12 @@ export function AgentSidebar({
 	// localStorage during the first render would mismatch the server HTML.
 	useEffect(() => {
 		setSortMode(readSidebarSortModeFromWindow());
+	}, []);
+	// Same deferred read as the sort mode: the page is pre-rendered without
+	// access to the profile, so folders load after mount.
+	const [folders, setFolders] = useState<SessionFolder[]>([]);
+	useEffect(() => {
+		setFolders(readSessionFoldersFromWindow());
 	}, []);
 	const [showMoreCount, setShowMoreCount] = useState(
 		INITIAL_VISIBLE_THREAD_COUNT,
@@ -454,6 +514,16 @@ export function AgentSidebar({
 	const [projectVisibleCounts, setProjectVisibleCounts] = useState<
 		Record<string, number>
 	>({});
+	const [folderDraftName, setFolderDraftName] = useState<string | null>(null);
+	const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+	const [editingFolderName, setEditingFolderName] = useState("");
+	const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const [draggingThreadId, setDraggingThreadId] = useState<string | null>(null);
+	const [dropTargetFolderId, setDropTargetFolderId] = useState<string | null>(
+		null,
+	);
 	const [appVersion, setAppVersion] = useState<string | null>(null);
 	const [hubStatus, setHubStatus] = useState<HubStatus | null>(null);
 
@@ -503,6 +573,13 @@ export function AgentSidebar({
 		}
 		return filtered;
 	}, [filter, sourceFilter, threads]);
+	// Threads a user dragged into a folder leave the Pinned / Scheduled /
+	// project sections: each session shows up exactly once.
+	const folderPartition = useMemo(
+		() => partitionThreadsByFolder(filteredThreads, folders),
+		[filteredThreads, folders],
+	);
+	const unfolderedThreads = folderPartition.unfoldered;
 	const closeMobileSidebar = useCallback(() => {
 		if (isMobile) setOpenMobile(false);
 	}, [isMobile, setOpenMobile]);
@@ -576,6 +653,110 @@ export function AgentSidebar({
 		[setThreadPinned],
 	);
 
+	// ── Sidebar folders ───────────────────────────────────────────────
+	const updateFolders = useCallback((next: SessionFolder[]) => {
+		setFolders(next);
+		writeSessionFoldersToWindow(next);
+	}, []);
+	// Enter commits the draft input and unmounts it; the blur that follows must
+	// not create the same folder twice.
+	const newFolderCommittedRef = useRef(false);
+	const startNewFolder = useCallback(() => {
+		newFolderCommittedRef.current = false;
+		setEditingFolderId(null);
+		setFolderDraftName(nextFolderName(folders));
+	}, [folders]);
+	const cancelNewFolder = useCallback(() => {
+		newFolderCommittedRef.current = true;
+		setFolderDraftName(null);
+	}, []);
+	const commitNewFolder = useCallback(() => {
+		if (newFolderCommittedRef.current) {
+			return;
+		}
+		newFolderCommittedRef.current = true;
+		const name = (folderDraftName ?? "").trim();
+		setFolderDraftName(null);
+		if (name) {
+			updateFolders([...folders, { id: createFolderId(folders), name }]);
+		}
+	}, [folderDraftName, folders, updateFolders]);
+	const startRenameFolder = useCallback((folder: SessionFolder) => {
+		setFolderDraftName(null);
+		setEditingFolderId(folder.id);
+		setEditingFolderName(folder.name);
+	}, []);
+	const cancelRenameFolder = useCallback(() => {
+		setEditingFolderId(null);
+		setEditingFolderName("");
+	}, []);
+	const commitRenameFolder = useCallback(() => {
+		const name = editingFolderName.trim();
+		if (editingFolderId && name) {
+			updateFolders(
+				folders.map((folder) =>
+					folder.id === editingFolderId ? { ...folder, name } : folder,
+				),
+			);
+		}
+		cancelRenameFolder();
+	}, [
+		cancelRenameFolder,
+		editingFolderId,
+		editingFolderName,
+		folders,
+		updateFolders,
+	]);
+	const toggleFolder = useCallback((folderId: string) => {
+		setCollapsedFolders((current) => {
+			const next = new Set(current);
+			if (next.has(folderId)) next.delete(folderId);
+			else next.add(folderId);
+			return next;
+		});
+	}, []);
+	const moveThreadToFolder = useCallback(
+		async (threadId: string, folderId: string | null) => {
+			const thread = threads.find((item) => item.id === threadId);
+			if (!thread || (thread.folder ?? null) === folderId) {
+				return;
+			}
+			await setThreadFolder(threadId, folderId);
+		},
+		[setThreadFolder, threads],
+	);
+	const deleteFolder = useCallback(
+		(folder: SessionFolder) => {
+			updateFolders(folders.filter((item) => item.id !== folder.id));
+			if (editingFolderId === folder.id) {
+				cancelRenameFolder();
+			}
+			setCollapsedFolders((current) => {
+				if (!current.has(folder.id)) {
+					return current;
+				}
+				const next = new Set(current);
+				next.delete(folder.id);
+				return next;
+			});
+			// Sessions of a removed folder return to the ordinary list; the
+			// folder itself held no session data.
+			for (const thread of threads) {
+				if (thread.folder === folder.id) {
+					void setThreadFolder(thread.id, null);
+				}
+			}
+		},
+		[
+			cancelRenameFolder,
+			editingFolderId,
+			folders,
+			setThreadFolder,
+			threads,
+			updateFolders,
+		],
+	);
+
 	const requestDeleteThread = useCallback((thread: Thread) => {
 		setDeleteConfirmThread(thread);
 	}, []);
@@ -589,16 +770,16 @@ export function AgentSidebar({
 	);
 
 	const pinnedThreads = useMemo(
-		() => filteredThreads.filter((t) => t.pinned),
-		[filteredThreads],
+		() => unfolderedThreads.filter((t) => t.pinned),
+		[unfolderedThreads],
 	);
 	const scheduledThreads = useMemo(
-		() => filteredThreads.filter((t) => !t.pinned && t.isScheduled),
-		[filteredThreads],
+		() => unfolderedThreads.filter((t) => !t.pinned && t.isScheduled),
+		[unfolderedThreads],
 	);
 	const taskThreads = useMemo(
-		() => filteredThreads.filter((t) => !t.pinned && !t.isScheduled),
-		[filteredThreads],
+		() => unfolderedThreads.filter((t) => !t.pinned && !t.isScheduled),
+		[unfolderedThreads],
 	);
 	// Category headers only appear once there is something to categorize;
 	// a lone "Tasks" header over the whole list would be noise.
@@ -650,10 +831,10 @@ export function AgentSidebar({
 	const projectGroups = useMemo(
 		() =>
 			groupThreadsByProject([
-				...filteredThreads.filter((t) => t.pinned),
-				...filteredThreads.filter((t) => !t.pinned),
+				...unfolderedThreads.filter((t) => t.pinned),
+				...unfolderedThreads.filter((t) => !t.pinned),
 			]),
-		[filteredThreads],
+		[unfolderedThreads],
 	);
 	const toggleSection = useCallback((section: SessionCategory) => {
 		setCollapsedSections((current) => {
@@ -797,34 +978,102 @@ export function AgentSidebar({
 			)}
 		</Button>
 	);
+	// Sessions are dragged into folder rows (or onto the "remove" row) with
+	// native HTML5 drag and drop; the id travels both in component state and
+	// as text/plain so a drop still resolves if React re-rendered mid-drag.
+	const dragImageRef = useRef<HTMLElement | null>(null);
+	const removeDragImage = useCallback(() => {
+		dragImageRef.current?.remove();
+		dragImageRef.current = null;
+	}, []);
+	const threadDragProps = (thread: Thread) => ({
+		draggable: true,
+		onDragStart: (event: DragEvent<HTMLDivElement>) => {
+			event.dataTransfer.effectAllowed = "move";
+			event.dataTransfer.setData("text/plain", thread.id);
+			// WebKit snapshots the row for its drag image without the theme
+			// (white on white); hand it a readable chip instead.
+			removeDragImage();
+			const dragImage = createSessionDragImage(
+				normalizeTitle(thread.title) || thread.title,
+			);
+			document.body.appendChild(dragImage);
+			dragImageRef.current = dragImage;
+			event.dataTransfer.setDragImage(dragImage, 16, 16);
+			// The browser snapshots the image synchronously; the timeout is only
+			// a safety net in case the drag never ends cleanly.
+			window.setTimeout(removeDragImage, 2000);
+			setHoverCardThreadId(null);
+			setDraggingThreadId(thread.id);
+		},
+		onDragEnd: () => {
+			removeDragImage();
+			setDraggingThreadId(null);
+			setDropTargetFolderId(null);
+		},
+	});
+	const folderDropProps = (target: string, folderId: string | null) => ({
+		onDragOver: (event: DragEvent<HTMLDivElement>) => {
+			if (!draggingThreadId) {
+				return;
+			}
+			event.preventDefault();
+			event.dataTransfer.dropEffect = "move";
+			if (dropTargetFolderId !== target) {
+				setDropTargetFolderId(target);
+			}
+		},
+		onDragLeave: () => {
+			setDropTargetFolderId((current) => (current === target ? null : current));
+		},
+		onDrop: (event: DragEvent<HTMLDivElement>) => {
+			event.preventDefault();
+			const threadId =
+				draggingThreadId || event.dataTransfer.getData("text/plain");
+			setDraggingThreadId(null);
+			setDropTargetFolderId(null);
+			if (threadId) {
+				void moveThreadToFolder(threadId, folderId);
+			}
+		},
+	});
+	const draggedThread = draggingThreadId
+		? filteredThreads.find((thread) => thread.id === draggingThreadId)
+		: undefined;
 	const threadItem = (thread: Thread, options?: { nested?: boolean }) => (
-		<ThreadItem
-			editTitle={editingTitle}
-			editing={editingSessionId === thread.id}
-			hoverCardOpen={hoverCardThreadId === thread.id}
-			isActive={activeThread === thread.id}
-			key={thread.id}
-			label={options?.nested ? scheduleRunLabel(thread) : undefined}
-			nested={options?.nested}
-			onHoverCardOpenChange={(open) =>
-				setHoverCardThreadId((current) =>
-					open ? thread.id : current === thread.id ? null : current,
-				)
-			}
-			onCancelRename={cancelRenameThread}
-			onClick={() => openThread(thread.id)}
-			onCommitRename={() => void commitRenameThread(thread)}
-			onDelete={() => requestDeleteThread(thread)}
-			onEditTitleChange={setEditingTitle}
-			onFork={() => void forkThread(thread)}
-			onRename={() => startRenameThread(thread)}
-			onTogglePin={() => void togglePinned(thread)}
-			pendingAction={
-				pendingAction?.sessionId === thread.id ? pendingAction.action : null
-			}
-			thread={thread}
-			unread={unreadSessionIds.has(thread.id)}
-		/>
+		<div className="min-w-0" key={thread.id} {...threadDragProps(thread)}>
+			<ThreadItem
+				activeFolderId={thread.folder}
+				editTitle={editingTitle}
+				editing={editingSessionId === thread.id}
+				folders={folders}
+				hoverCardOpen={hoverCardThreadId === thread.id}
+				isActive={activeThread === thread.id}
+				label={options?.nested ? scheduleRunLabel(thread) : undefined}
+				nested={options?.nested}
+				onHoverCardOpenChange={(open) =>
+					setHoverCardThreadId((current) =>
+						open ? thread.id : current === thread.id ? null : current,
+					)
+				}
+				onCancelRename={cancelRenameThread}
+				onClick={() => openThread(thread.id)}
+				onCommitRename={() => void commitRenameThread(thread)}
+				onDelete={() => requestDeleteThread(thread)}
+				onEditTitleChange={setEditingTitle}
+				onFork={() => void forkThread(thread)}
+				onMoveToFolder={(folderId) =>
+					void moveThreadToFolder(thread.id, folderId)
+				}
+				onRename={() => startRenameThread(thread)}
+				onTogglePin={() => void togglePinned(thread)}
+				pendingAction={
+					pendingAction?.sessionId === thread.id ? pendingAction.action : null
+				}
+				thread={thread}
+				unread={unreadSessionIds.has(thread.id)}
+			/>
+		</div>
 	);
 	// Scheduled runs collapse into one row per schedule; everything else
 	// renders as before.
@@ -1142,6 +1391,17 @@ export function AgentSidebar({
 									{sortMode === "time" ? "Sessions" : "Projects"}
 								</button>
 								<div className="flex shrink-0 items-center gap-0.5">
+									<Button
+										aria-label="New folder"
+										className="m-0! inline-flex size-8 items-center justify-center rounded-md p-0! text-muted-foreground hover:bg-surface-hover hover:text-sidebar-foreground"
+										onClick={startNewFolder}
+										size="icon"
+										title="New folder"
+										type="button"
+										variant="ghost"
+									>
+										<FolderPlus className="size-3.5" />
+									</Button>
 									{sortToggle}
 									{filterMenu}
 								</div>
@@ -1177,6 +1437,97 @@ export function AgentSidebar({
 										</div>
 									) : (
 										<>
+											{/* Folders: user buckets sessions are dragged into. Shown
+										    in both sort modes; a foldered session is not
+										    repeated in the sections below. */}
+											{folders.length > 0 || folderDraftName !== null ? (
+												<div className="flex min-w-0 flex-col gap-0.5">
+													<div className="flex h-8 items-center px-2 text-sm font-medium text-muted-foreground">
+														Folders
+													</div>
+													{folderPartition.groups.map(
+														({ folder, threads: folderThreads }) => {
+															const collapsed = collapsedFolders.has(folder.id);
+															return (
+																<div className="min-w-0" key={folder.id}>
+																	<FolderRow
+																		collapsed={collapsed}
+																		count={folderThreads.length}
+																		dropActive={
+																			dropTargetFolderId === folder.id
+																		}
+																		dropProps={folderDropProps(
+																			folder.id,
+																			folder.id,
+																		)}
+																		editName={editingFolderName}
+																		editing={editingFolderId === folder.id}
+																		folder={folder}
+																		onCancelRename={cancelRenameFolder}
+																		onCommitRename={commitRenameFolder}
+																		onDelete={() => deleteFolder(folder)}
+																		onEditNameChange={setEditingFolderName}
+																		onStartRename={() =>
+																			startRenameFolder(folder)
+																		}
+																		onToggle={() => toggleFolder(folder.id)}
+																	/>
+																	{!collapsed ? (
+																		<div
+																			className="ml-4 flex min-w-0 flex-col gap-0.5 border-l border-sidebar-border/70 pl-1"
+																			data-session-folder-list={folder.id}
+																		>
+																			{folderThreads.map((thread) =>
+																				threadItem(thread),
+																			)}
+																		</div>
+																	) : null}
+																</div>
+															);
+														},
+													)}
+													{folderDraftName !== null ? (
+														<div className="flex h-8 items-center gap-1.5 px-2">
+															<Folder className="size-3.5 shrink-0 text-muted-foreground" />
+															<Input
+																aria-label="Folder name"
+																autoFocus
+																className="h-6 max-w-full min-w-0 bg-background px-1.5 py-0 text-sm"
+																onBlur={commitNewFolder}
+																onChange={(event) =>
+																	setFolderDraftName(event.target.value)
+																}
+																onKeyDown={(event) => {
+																	if (event.key === "Enter") {
+																		event.preventDefault();
+																		commitNewFolder();
+																	}
+																	if (event.key === "Escape") {
+																		event.preventDefault();
+																		cancelNewFolder();
+																	}
+																}}
+																placeholder="Folder name"
+																value={folderDraftName}
+															/>
+														</div>
+													) : null}
+													{draggedThread?.folder ? (
+														<div
+															className={cn(
+																"flex h-8 items-center justify-center rounded-md border border-dashed px-2 text-xs",
+																dropTargetFolderId === NO_FOLDER_DROP_TARGET
+																	? "border-primary bg-surface-hover text-sidebar-foreground"
+																	: "border-sidebar-border/70 text-muted-foreground",
+															)}
+															{...folderDropProps(NO_FOLDER_DROP_TARGET, null)}
+														>
+															Drop here to remove from folder
+														</div>
+													) : null}
+												</div>
+											) : null}
+
 											{sortMode === "time" ? (
 												showCategorySections ? (
 													<>
@@ -1440,6 +1791,127 @@ export function AgentSidebar({
 	);
 }
 
+type FolderDropProps = Pick<
+	HTMLAttributes<HTMLDivElement>,
+	"onDragOver" | "onDragLeave" | "onDrop"
+>;
+
+/**
+ * One sidebar folder: a collapsible header that also accepts dropped sessions
+ * (the drop handlers come from the sidebar, which tracks the dragged row), plus
+ * rename / delete behind the hover menu.
+ */
+function FolderRow({
+	folder,
+	count,
+	collapsed,
+	editing,
+	editName,
+	dropActive,
+	dropProps,
+	onToggle,
+	onStartRename,
+	onEditNameChange,
+	onCommitRename,
+	onCancelRename,
+	onDelete,
+}: {
+	folder: SessionFolder;
+	count: number;
+	collapsed: boolean;
+	editing: boolean;
+	editName: string;
+	dropActive: boolean;
+	dropProps: FolderDropProps;
+	onToggle: () => void;
+	onStartRename: () => void;
+	onEditNameChange: (name: string) => void;
+	onCommitRename: () => void;
+	onCancelRename: () => void;
+	onDelete: () => void;
+}) {
+	return (
+		<div
+			className={cn(
+				"min-w-0 rounded-md",
+				dropActive &&
+					"bg-surface-hover outline-1 outline-dashed outline-primary/60",
+			)}
+			data-session-folder={folder.id}
+			{...dropProps}
+		>
+			{editing ? (
+				<div className="flex h-8 items-center gap-1.5 px-2">
+					<Folder className="size-3.5 shrink-0 text-muted-foreground" />
+					<Input
+						aria-label="Folder name"
+						autoFocus
+						className="h-6 max-w-full min-w-0 bg-background px-1.5 py-0 text-sm"
+						onBlur={onCommitRename}
+						onChange={(event) => onEditNameChange(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Enter") {
+								event.preventDefault();
+								onCommitRename();
+							}
+							if (event.key === "Escape") {
+								event.preventDefault();
+								onCancelRename();
+							}
+						}}
+						value={editName}
+					/>
+				</div>
+			) : (
+				<div className="group/folder flex h-8 min-w-0 items-center gap-1 rounded-md hover:bg-surface-hover">
+					<button
+						aria-expanded={!collapsed}
+						className="flex h-8 min-w-0 flex-1 items-center gap-1.5 px-2 text-left text-sm text-sidebar-foreground/80 hover:text-sidebar-foreground"
+						onClick={onToggle}
+						title={folder.name}
+						type="button"
+					>
+						<ChevronDown
+							className={cn(
+								"size-3 shrink-0 text-muted-foreground transition-transform",
+								collapsed && "-rotate-90",
+							)}
+						/>
+						<Folder className="size-3.5 shrink-0 text-muted-foreground" />
+						<span className="block min-w-0 flex-1 truncate">{folder.name}</span>
+						<span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+							{count}
+						</span>
+					</button>
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button
+								aria-label={`Folder actions: ${folder.name}`}
+								className="mr-1 size-6 shrink-0 justify-center px-0 text-muted-foreground opacity-0 group-hover/folder:opacity-100 focus-visible:opacity-100"
+								size="icon"
+								type="button"
+								variant="ghost"
+							>
+								<MoreHorizontal className="size-3.5" />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end" className="w-40">
+							<DropdownMenuItem onSelect={onStartRename}>
+								<Pencil className="size-4" />
+								Rename
+							</DropdownMenuItem>
+							<DropdownMenuItem onSelect={onDelete} variant="destructive">
+								<Trash2 className="size-4" />
+								Delete folder
+							</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</div>
+			)}
+		</div>
+	);
+}
+
 function CategorySection({
 	label,
 	count,
@@ -1583,9 +2055,11 @@ function ScheduleGroupRow({
 }
 
 function ThreadItem({
+	activeFolderId,
 	thread,
 	editTitle,
 	editing,
+	folders,
 	hoverCardOpen,
 	isActive,
 	label,
@@ -1596,6 +2070,7 @@ function ThreadItem({
 	onCommitRename,
 	onEditTitleChange,
 	onRename,
+	onMoveToFolder,
 	onTogglePin,
 	onFork,
 	onDelete,
@@ -1603,8 +2078,12 @@ function ThreadItem({
 	unread,
 }: {
 	thread: Thread;
+	/** Folder the session currently sits in, if any. */
+	activeFolderId?: string;
 	editTitle: string;
 	editing: boolean;
+	/** Folders offered by the "Move to folder" context submenu. */
+	folders: SessionFolder[];
 	hoverCardOpen: boolean;
 	isActive: boolean;
 	/** Row text when it should not be the session title (a run inside a schedule group). */
@@ -1617,6 +2096,7 @@ function ThreadItem({
 	onCommitRename: () => void;
 	onEditTitleChange: (title: string) => void;
 	onRename: () => void;
+	onMoveToFolder: (folderId: string | null) => void;
 	onTogglePin: () => void;
 	onFork: () => void;
 	onDelete: () => void;
@@ -1728,10 +2208,13 @@ function ThreadItem({
 				</HoverCardContent>
 			</HoverCard>
 			<SessionContextMenuContent
+				activeFolderId={activeFolderId}
 				allowPin={thread.origin !== "cloud"}
 				allowFork={thread.origin !== "cloud"}
+				folders={folders}
 				onDelete={onDelete}
 				onFork={onFork}
+				onMoveToFolder={onMoveToFolder}
 				onRename={onRename}
 				onTogglePin={onTogglePin}
 				pendingAction={pendingAction}
@@ -1826,19 +2309,26 @@ function EditableSessionTitle({
 }
 
 function SessionContextMenuContent({
+	activeFolderId,
 	allowPin,
 	allowFork,
+	folders,
 	pinned,
 	onRename,
+	onMoveToFolder,
 	onTogglePin,
 	onFork,
 	onDelete,
 	pendingAction,
 }: {
+	/** Folder the session sits in, so the submenu can tick it. */
+	activeFolderId?: string;
 	allowPin: boolean;
 	allowFork: boolean;
+	folders: SessionFolder[];
 	pinned: boolean;
 	onRename: () => void;
+	onMoveToFolder: (folderId: string | null) => void;
 	onTogglePin: () => void;
 	onFork: () => void;
 	onDelete: () => void;
@@ -1846,12 +2336,47 @@ function SessionContextMenuContent({
 }) {
 	const pending = pendingAction !== null;
 	return (
-		<ContextMenuContent className="w-40">
+		<ContextMenuContent className="w-44">
 			{allowPin ? (
 				<ContextMenuItem disabled={pending} onSelect={onTogglePin}>
 					<Pin className={cn("size-4", pinned && "fill-current")} />
 					{pinned ? "Unpin" : "Pin"}
 				</ContextMenuItem>
+			) : null}
+			{folders.length > 0 ? (
+				<ContextMenuSub>
+					<ContextMenuSubTrigger disabled={pending}>
+						<Folder className="size-4" />
+						Move to folder
+					</ContextMenuSubTrigger>
+					<ContextMenuSubContent className="w-44">
+						{folders.map((folder) => (
+							<ContextMenuItem
+								disabled={pending}
+								key={folder.id}
+								onSelect={() => onMoveToFolder(folder.id)}
+							>
+								<Folder className="size-4" />
+								<span className="min-w-0 flex-1 truncate">{folder.name}</span>
+								{activeFolderId === folder.id ? (
+									<Check className="size-3.5" />
+								) : null}
+							</ContextMenuItem>
+						))}
+						{activeFolderId ? (
+							<>
+								<ContextMenuSeparator />
+								<ContextMenuItem
+									disabled={pending}
+									onSelect={() => onMoveToFolder(null)}
+								>
+									<X className="size-4" />
+									Remove from folder
+								</ContextMenuItem>
+							</>
+						) : null}
+					</ContextMenuSubContent>
+				</ContextMenuSub>
 			) : null}
 			<ContextMenuItem disabled={pending} onSelect={onRename}>
 				{pendingAction === "rename" ? (

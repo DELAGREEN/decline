@@ -14,6 +14,12 @@ export type SessionMetadata = {
 	 * state so every client reading the session sees the same flag.
 	 */
 	pinned?: boolean;
+	/**
+	 * Sidebar folder the session was moved into (the folder's id). Metadata,
+	 * not local state, so the assignment survives re-imports and stays the same
+	 * for every client listing the session.
+	 */
+	folder?: string;
 	git?: {
 		url?: string;
 		branch?: string;
@@ -42,6 +48,9 @@ export interface SessionScheduleInfo {
 }
 
 export const PINNED_METADATA_KEY = "pinned";
+
+/** Metadata key holding the sidebar folder id a session was moved into. */
+export const FOLDER_METADATA_KEY = "folder";
 
 export interface SessionHistoryItem {
 	sessionId: string;
@@ -132,6 +141,14 @@ export function getSessionMetadataTitle(metadata?: SessionMetadata): string {
 
 export function getSessionMetadataPinned(metadata?: SessionMetadata): boolean {
 	return metadata?.[PINNED_METADATA_KEY] === true;
+}
+
+/** Folder id a session was moved into, or null when it is not in any folder. */
+export function getSessionMetadataFolder(
+	metadata?: SessionMetadata,
+): string | null {
+	const value = metadata?.[FOLDER_METADATA_KEY];
+	return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 export function getSessionMetadataIsScheduled(

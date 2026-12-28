@@ -2,7 +2,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type * as LlmsProviders from "@cline/llms";
 import type { AgentConfig, AgentEvent, AgentResult } from "@cline/shared";
-import { normalizeUserInput, stripModeNotices } from "@cline/shared";
+import {
+	normalizeUserInput,
+	stripModeNotices,
+	TURN_COMPLETION_METADATA_KEY,
+	type TurnCompletionMetadata,
+} from "@cline/shared";
 import { nanoid } from "nanoid";
 import { stripSkillRoots } from "../extensions/config/skill-root";
 import { readSessionHistoryOriginMetadata } from "../session/history-origin";
@@ -166,6 +171,11 @@ export function withLatestAssistantTurnMetadata(
 	const hasAssistantTurnMetrics = assistantIndexes.some(
 		(index) => next[index]?.metrics,
 	);
+	// The completion marker belongs to this turn's own answer. The fallback
+	// path above can point at an earlier turn's assistant message when the run
+	// produced none, and that message must not be re-stamped with this run's
+	// outcome.
+	const terminalBelongsToTurn = lastAssistantIndex >= firstNewMessageIndex;
 	for (const targetIndex of assistantIndexes) {
 		const target = next[targetIndex];
 		// Use per-turn metrics already stamped on the message if available.
@@ -187,12 +197,25 @@ export function withLatestAssistantTurnMetadata(
 				cost: usage.totalCost,
 			};
 		}
+		// Record how the turn ended on the answer itself so clients can style a
+		// completed answer without replaying run events (`completed`, `aborted`,
+		// `error`, …).
+		const metadata =
+			targetIndex === lastAssistantIndex && terminalBelongsToTurn
+				? {
+						...(target.metadata ?? {}),
+						[TURN_COMPLETION_METADATA_KEY]: {
+							finishReason: result.finishReason,
+						} satisfies TurnCompletionMetadata,
+					}
+				: target.metadata;
 		next[targetIndex] = {
 			...normalizeStoredMessageModelMetadata(target, {
 				id: result.model.id,
 				provider: result.model.provider,
 				family: result.model.info?.family,
 			}),
+			...(metadata ? { metadata } : {}),
 			...(metrics ? { metrics } : {}),
 			ts: target.ts ?? result.endedAt.getTime(),
 		};

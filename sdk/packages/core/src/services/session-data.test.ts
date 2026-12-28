@@ -4,6 +4,7 @@ import {
 	formatModeSwitchNotice,
 	formatUserCommandBlock,
 	formatUserInputBlock,
+	TURN_COMPLETION_METADATA_KEY,
 } from "@cline/shared";
 import { describe, expect, it } from "vitest";
 import { formatSkillRoot } from "../extensions/config/skill-root";
@@ -464,5 +465,54 @@ describe("withLatestAssistantTurnMetadata", () => {
 			cacheWriteTokens: 3,
 			totalCost: 3,
 		});
+	});
+
+	it("marks the assistant message that closed the turn with the run's finish reason", () => {
+		const persisted = withLatestAssistantTurnMetadata(
+			[
+				{ role: "user", content: "hello" },
+				{ role: "assistant", content: "done" },
+			] as MessageWithMetadata[],
+			createResult({ finishReason: "completed" }),
+		);
+
+		expect(persisted[1]?.metadata?.[TURN_COMPLETION_METADATA_KEY]).toEqual({
+			finishReason: "completed",
+		});
+		// The prompt that opened the turn carries no completion marker.
+		expect(persisted[0]?.metadata).toBeUndefined();
+	});
+
+	it("keeps a stopped turn's finish reason on its answer", () => {
+		const persisted = withLatestAssistantTurnMetadata(
+			[
+				{ role: "user", content: "hello" },
+				{ role: "assistant", content: "partial" },
+			] as MessageWithMetadata[],
+			createResult({ finishReason: "aborted" }),
+		);
+
+		expect(persisted[1]?.metadata?.[TURN_COMPLETION_METADATA_KEY]).toEqual({
+			finishReason: "aborted",
+		});
+	});
+
+	it("does not re-stamp an earlier turn's answer when the run produced none", () => {
+		const persisted = withLatestAssistantTurnMetadata(
+			[
+				{ role: "user", content: "hello" },
+				{ role: "assistant", content: "earlier answer" },
+				{ role: "user", content: "again" },
+			] as MessageWithMetadata[],
+			createResult({ finishReason: "error" }),
+			[
+				{ role: "user", content: "hello" },
+				{ role: "assistant", content: "earlier answer" },
+			] as MessageWithMetadata[],
+		);
+
+		expect(persisted[1]?.metadata ?? {}).not.toHaveProperty(
+			TURN_COMPLETION_METADATA_KEY,
+		);
 	});
 });

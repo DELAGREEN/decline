@@ -713,4 +713,40 @@ describe("readSessionMessages", () => {
 			},
 		});
 	});
+
+	it("carries the SDK turn completion marker into the message meta", async () => {
+		const sessionId = "completed-turn";
+		const messages = JSON.parse(
+			JSON.stringify([
+				{
+					id: "user-1",
+					role: "user",
+					ts: 100,
+					content: [{ type: "text", text: "do the thing" }],
+				},
+				{
+					id: "assistant-1",
+					role: "assistant",
+					ts: 200,
+					content: [{ type: "text", text: "all done" }],
+					metadata: { turnCompletion: { finishReason: "completed" } },
+				},
+			]),
+		);
+		const liveSessions = new Map([[sessionId, { messages }]]);
+
+		const projected = (await readSessionMessages(
+			{ liveSessions } as Parameters<typeof readSessionMessages>[0],
+			sessionId,
+		)) as Array<Record<string, unknown>>;
+
+		expect(
+			projected.find((message) => message.role === "assistant"),
+		).toMatchObject({
+			meta: { turnCompletion: { finishReason: "completed" } },
+		});
+		expect(
+			projected.find((message) => message.role === "user")?.meta,
+		).not.toHaveProperty("turnCompletion");
+	});
 });

@@ -10,7 +10,14 @@ import {
 	MessageScrollerViewport,
 } from "@cline/ui/components/message-scroller";
 import { Loader2 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+	Fragment,
+	memo,
+	useCallback,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -34,6 +41,7 @@ import type { SessionChangeSet } from "@/lib/session-changes";
 import type { SessionImportTool } from "@/lib/session-import";
 import { cn } from "@/lib/utils";
 import { ImportedSessionNotice } from "./imported-session-notice";
+import { CompletionOutputCard } from "./messages/completion-output";
 import { STREAMING_TITLE_CLASS } from "./messages/constants";
 import {
 	buildPreviousTimestampMap,
@@ -637,12 +645,19 @@ function ChatMessagesImpl({
 										);
 									};
 									if (item.type === "tools") {
+										const toolsRow = renderWorkingRow(item);
 										return (
 											<MessageScrollerItem
 												key={`tools_${item.messages[0]?.id ?? "empty"}`}
 												messageId={`tools_${item.messages[0]?.id ?? "empty"}`}
 											>
-												{renderWorkingRow(item)}
+												{item.completion ? (
+													<CompletionOutputCard>
+														{toolsRow}
+													</CompletionOutputCard>
+												) : (
+													toolsRow
+												)}
 											</MessageScrollerItem>
 										);
 									}
@@ -681,6 +696,12 @@ function ChatMessagesImpl({
 										message.role === "assistant" &&
 										previousItem !== undefined &&
 										previousItem.type !== "message";
+									// `collapseCompletedWork` flags the answer of a cleanly
+									// completed turn (SDK `metadata.turnCompletion`), so a
+									// stopped or failed run's tail renders as before.
+									const CompletedWrap = item.completion
+										? CompletionOutputCard
+										: Fragment;
 									return (
 										<MessageScrollerItem
 											key={message.id}
@@ -690,66 +711,68 @@ function ChatMessagesImpl({
 												!isSystemSteeringMessage(message)
 											}
 										>
-											<MessageBubble
-												agentRole={agentRole}
-												canPurchase={canPurchase}
-												followsWorkingRows={followsWorkingRows}
-												isLastAssistantMessage={
-													message.role === "assistant" &&
-													lastConversationMessage === message
-												}
-												isStreaming={streamingMessageId === message.id}
-												key={message.id}
-												message={message}
-												runCount={userRunCountByMessage.get(message)}
-												onExpandImage={handleExpandImage}
-												onCopyMessage={handleCopyMessage}
-												onEditMessage={
-													onEditMessage ? requestEditMessage : undefined
-												}
-												editDisabled={
-													!onEditMessage ||
-													status === "starting" ||
-													status === "running" ||
-													status === "stopping" ||
-													isSessionSwitching ||
-													sessionVersioningPending
-												}
-												editError={editErrors[message.id]}
-												editPending={editingMessageId === message.id}
-												onRestoreCheckpoint={
-													onRestoreCheckpoint
-														? requestRestoreCheckpoint
-														: undefined
-												}
-												restoreDisabled={
-													!onRestoreCheckpoint ||
-													status === "starting" ||
-													status === "running" ||
-													status === "stopping" ||
-													isSessionSwitching ||
-													sessionVersioningPending
-												}
-												restoreError={checkpointErrors[message.id]}
-												restorePending={
-													checkpointActions[message.id] === "undoing"
-												}
-												wasCopied={copiedMessageId === message.id}
-												onForkSession={
-													onForkSession ? handleForkSession : undefined
-												}
-												forkDisabled={
-													status === "starting" ||
-													status === "running" ||
-													status === "stopping" ||
-													isSessionSwitching ||
-													sessionVersioningPending
-												}
-												forkPending={forkingMessageId === message.id}
-												forkError={forkErrors[message.id]}
-												onFixCredentials={onFixCredentials}
-												{...getReasoningProps(reasoningMessages)}
-											/>
+											<CompletedWrap>
+												<MessageBubble
+													agentRole={agentRole}
+													canPurchase={canPurchase}
+													followsWorkingRows={followsWorkingRows}
+													isLastAssistantMessage={
+														message.role === "assistant" &&
+														lastConversationMessage === message
+													}
+													isStreaming={streamingMessageId === message.id}
+													key={message.id}
+													message={message}
+													runCount={userRunCountByMessage.get(message)}
+													onExpandImage={handleExpandImage}
+													onCopyMessage={handleCopyMessage}
+													onEditMessage={
+														onEditMessage ? requestEditMessage : undefined
+													}
+													editDisabled={
+														!onEditMessage ||
+														status === "starting" ||
+														status === "running" ||
+														status === "stopping" ||
+														isSessionSwitching ||
+														sessionVersioningPending
+													}
+													editError={editErrors[message.id]}
+													editPending={editingMessageId === message.id}
+													onRestoreCheckpoint={
+														onRestoreCheckpoint
+															? requestRestoreCheckpoint
+															: undefined
+													}
+													restoreDisabled={
+														!onRestoreCheckpoint ||
+														status === "starting" ||
+														status === "running" ||
+														status === "stopping" ||
+														isSessionSwitching ||
+														sessionVersioningPending
+													}
+													restoreError={checkpointErrors[message.id]}
+													restorePending={
+														checkpointActions[message.id] === "undoing"
+													}
+													wasCopied={copiedMessageId === message.id}
+													onForkSession={
+														onForkSession ? handleForkSession : undefined
+													}
+													forkDisabled={
+														status === "starting" ||
+														status === "running" ||
+														status === "stopping" ||
+														isSessionSwitching ||
+														sessionVersioningPending
+													}
+													forkPending={forkingMessageId === message.id}
+													forkError={forkErrors[message.id]}
+													onFixCredentials={onFixCredentials}
+													{...getReasoningProps(reasoningMessages)}
+												/>
+											</CompletedWrap>
 										</MessageScrollerItem>
 									);
 								})}

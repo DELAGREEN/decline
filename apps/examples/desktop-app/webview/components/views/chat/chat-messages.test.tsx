@@ -511,6 +511,107 @@ describe("ChatMessages tool disclosures", () => {
 		expect(container.textContent).toContain(summary);
 	});
 
+	it("wraps the answer that closed a completed turn in the Completed card", async () => {
+		await renderMessages([
+			{
+				id: "user-1",
+				sessionId: "session-1",
+				role: "user",
+				content: "Do the thing",
+				createdAt: 1_000,
+			},
+			{
+				id: "assistant-1",
+				sessionId: "session-1",
+				role: "assistant",
+				content: "All done.",
+				createdAt: 2_000,
+				meta: { turnCompletion: { finishReason: "completed" } },
+			},
+		]);
+
+		const card = container.querySelector('[data-testid="completion-output"]');
+		expect(card).not.toBeNull();
+		expect(card?.textContent).toContain("Completed");
+		expect(card?.textContent).toContain("All done.");
+	});
+
+	it("wraps a submit_and_exit report from a completed turn in the Completed card", async () => {
+		// The SDK stamps the marker on the assistant message that issued the
+		// completion tool; the report row it produced is the turn's answer.
+		const summary = "All feeds healthy and verified.";
+		await renderMessages([
+			{
+				id: "user-1",
+				sessionId: "session-1",
+				role: "user",
+				content: "Check the feeds",
+				createdAt: 1_000,
+			},
+			{
+				id: "assistant-thinking",
+				sessionId: "session-1",
+				role: "assistant",
+				content: "",
+				reasoning: "Working on it",
+				createdAt: 1_500,
+				meta: { turnCompletion: { finishReason: "completed" } },
+			},
+			{
+				id: "tool-read",
+				sessionId: "session-1",
+				role: "tool",
+				content: JSON.stringify({
+					toolName: "read_files",
+					input: { paths: ["feeds.json"] },
+					result: {},
+				}),
+				createdAt: 2_000,
+			},
+			{
+				id: "tool-submit",
+				sessionId: "session-1",
+				role: "tool",
+				content: JSON.stringify({
+					toolName: "submit_and_exit",
+					input: { summary, verified: true },
+					result: summary,
+				}),
+				createdAt: 3_000,
+			},
+		]);
+
+		const card = container.querySelector('[data-testid="completion-output"]');
+		expect(card).not.toBeNull();
+		expect(card?.textContent).toContain("Completed");
+		expect(card?.textContent).toContain(summary);
+	});
+
+	it("leaves an interrupted turn's answer without the Completed card", async () => {
+		await renderMessages([
+			{
+				id: "user-1",
+				sessionId: "session-1",
+				role: "user",
+				content: "Do the thing",
+				createdAt: 1_000,
+			},
+			{
+				id: "assistant-1",
+				sessionId: "session-1",
+				role: "assistant",
+				content: "Partial answer",
+				createdAt: 2_000,
+				meta: { turnCompletion: { finishReason: "aborted" } },
+			},
+		]);
+
+		expect(
+			container.querySelector('[data-testid="completion-output"]'),
+		).toBeNull();
+		expect(container.textContent).toContain("Partial answer");
+	});
+
 	it("renders consecutive tool calls as individual rows", async () => {
 		const tools: ChatMessage[] = [
 			{

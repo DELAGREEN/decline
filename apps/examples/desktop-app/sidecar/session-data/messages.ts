@@ -8,6 +8,7 @@ import {
 import {
 	isGeneratedMedia,
 	type MessageWithMetadata,
+	readTurnCompletionMetadata,
 	validateImageMedia,
 } from "@cline/shared";
 import {
@@ -99,12 +100,15 @@ function extractStoredMessageMeta(message: JsonRecord): JsonRecord | undefined {
 		metadata.userRunSpan >= 0
 			? metadata.userRunSpan
 			: undefined;
+	// Stamped by the SDK runtime on the assistant message that closed the turn.
+	const turnCompletion = readTurnCompletionMetadata(metadata);
 	if (
 		!hookEventName &&
 		!messageKind &&
 		!displayRole &&
 		!reason &&
-		userRunSpan === undefined
+		userRunSpan === undefined &&
+		turnCompletion === undefined
 	) {
 		return undefined;
 	}
@@ -114,6 +118,7 @@ function extractStoredMessageMeta(message: JsonRecord): JsonRecord | undefined {
 		displayRole,
 		reason,
 		userRunSpan,
+		turnCompletion,
 	};
 }
 

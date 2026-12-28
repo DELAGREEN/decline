@@ -195,6 +195,8 @@ export const RU_STRINGS: Record<string, string> = {
 	Active: "Активно",
 	Scheduled: "По расписанию",
 	"Task completed": "Задача выполнена",
+	/** Marker on the assistant answer that closed a cleanly finished turn. */
+	Completed: "Завершено",
 	"Approval needed": "Требуется подтверждение",
 	"Waiting for browser...": "Ожидание браузера…",
 	"Waiting for browser…": "Ожидание браузера…",

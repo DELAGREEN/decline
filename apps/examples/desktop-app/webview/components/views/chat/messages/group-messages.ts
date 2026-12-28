@@ -14,11 +14,19 @@ export type ChatRenderItem =
 			agentRole: AgentMessageRole;
 			message: ChatMessage;
 			reasoningMessages: ChatMessage[];
+			/**
+			 * The run ended on this answer as a cleanly completed turn (the SDK's
+			 * `metadata.turnCompletion` on the message that closed it): the chat
+			 * draws it as the green "Completed" card.
+			 */
+			completion?: boolean;
 	  }
 	| {
 			type: "tools";
 			messages: ChatMessage[];
 			reportedArtifacts?: ReportedArtifacts;
+			/** A `submit_and_exit` report that closed a cleanly completed turn. */
+			completion?: boolean;
 	  }
 	| {
 			type: "work";
@@ -205,6 +213,32 @@ function isSubmitAndExitMessage(message: ChatMessage): boolean {
 	return toolName?.toLowerCase() === "submit_and_exit";
 }
 
+/**
+ * True when the run ended on a cleanly completed turn. The SDK stamps
+ * `metadata.turnCompletion` on the assistant message that closed the turn, so
+ * its finish reason — not the session status — decides whether the answer is
+ * drawn as the "Completed" card; a marker saying `aborted`, `error`, … keeps
+ * the answer plain.
+ */
+function spanClosesCompletedTurn(span: ChatRenderItem[]): boolean {
+	for (let index = span.length - 1; index >= 0; index -= 1) {
+		const item = span[index];
+		if (item?.type !== "message") continue;
+		const completion = item.message.meta?.turnCompletion;
+		if (completion) {
+			return completion.finishReason === "completed";
+		}
+	}
+	return false;
+}
+
+/** Flags an answer item as the "Completed" card. */
+function withCompletion(item: ChatRenderItem): ChatRenderItem {
+	if (item.type === "message") return { ...item, completion: true };
+	if (item.type === "tools") return { ...item, completion: true };
+	return item;
+}
+
 function firstMessageId(item: ChatRenderItem): string | undefined {
 	if (item.type === "tools") return item.messages[0]?.id;
 	if (item.type === "message") {
@@ -270,6 +304,14 @@ export function collapseCompletedWork(
 		// visible so the user can see where the run stopped.
 		const complete =
 			hasNextTurn || (collapseTrailingRun && answer !== undefined);
+		// The SDK records the turn's outcome on the assistant message that closed
+		// it (`metadata.turnCompletion`). A cleanly completed turn draws its
+		// answer — assistant text or the `submit_and_exit` report — as the
+		// "Completed" card; stopped or failed turns keep the plain answer.
+		const answerWithCompletion =
+			complete && answer !== undefined && spanClosesCompletedTurn(span)
+				? withCompletion(answer)
+				: answer;
 		const collapsed = complete && answer ? workRows : span;
 		const toolCallCount = collapsed.reduce(
 			(count, item) =>
@@ -290,7 +332,10 @@ export function collapseCompletedWork(
 							item.type === "tools" ? { ...item, reportedArtifacts } : item,
 						)
 					: span;
-			const messageAnswer = answer?.type === "message" ? answer : undefined;
+			const messageAnswer =
+				answerWithCompletion?.type === "message"
+					? answerWithCompletion
+					: undefined;
 			const body = messageAnswer ? visibleSpan.slice(0, -1) : visibleSpan;
 			const firstBody = body[0];
 			const hasToolWork = body.some((item) => item.type === "tools");
@@ -304,7 +349,16 @@ export function collapseCompletedWork(
 					out.push(messageAnswer);
 				}
 			} else {
-				out.push(...visibleSpan);
+				out.push(
+					...visibleSpan.map((item) =>
+						item === answer ||
+						(item.type === "tools" &&
+							answer?.type === "tools" &&
+							item.messages.at(-1)?.id === answer.messages[0]?.id)
+							? (answerWithCompletion ?? item)
+							: item,
+					),
+				);
 			}
 		} else {
 			const startTimestamp =
@@ -372,8 +426,8 @@ export function collapseCompletedWork(
 					messages: deliverables,
 					...(reportedArtifacts.size > 0 ? { reportedArtifacts } : {}),
 				});
-			if (answer) {
-				out.push(answer);
+			if (answerWithCompletion) {
+				out.push(answerWithCompletion);
 			}
 		}
 		span = [];

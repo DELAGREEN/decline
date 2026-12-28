@@ -90,6 +90,16 @@ export const ChatMessageSchema = z.object({
 			messageKind: z.string().optional(),
 			displayRole: z.string().optional(),
 			reason: z.string().optional(),
+			/**
+			 * How the turn that ended on this message finished, stamped by the
+			 * SDK runtime (`metadata.turnCompletion`). `completed` is what the
+			 * green "Completed" card keys on.
+			 */
+			turnCompletion: z
+				.object({
+					finishReason: z.string(),
+				})
+				.optional(),
 			inputTokens: z.number().int().nonnegative().optional(),
 			outputTokens: z.number().int().nonnegative().optional(),
 			cacheReadTokens: z.number().int().nonnegative().optional(),

@@ -246,6 +246,7 @@ describe("starting SSH sessions", () => {
 
 	function setup() {
 		const readMessages = vi.fn(async () => transcript);
+		const updateSessionConnection = vi.fn(async () => undefined);
 		const start = vi.fn(async (_input: unknown) => ({
 			sessionId,
 			manifest: { cwd: "/remote/project", workspace_root: "/remote/project" },
@@ -259,7 +260,7 @@ describe("starting SSH sessions", () => {
 					{
 						environmentId,
 						kind: "ssh",
-						sessionManager: { readMessages, start },
+						sessionManager: { readMessages, start, updateSessionConnection },
 					},
 				],
 			]),
@@ -475,6 +476,70 @@ describe("hasProviderChanged", () => {
 			model: "gpt-5.3-codex",
 			modelId: "gpt-5.3-codex",
 		});
+	});
+});
+
+describe("resumed session starts", () => {
+	it("syncs the connection when a resumed start runs on another provider", async () => {
+		const updateSessionConnection = vi.fn(async () => undefined);
+		const start = vi.fn(async () => ({
+			sessionId: "session-resumed",
+			manifest: {
+				provider: "openai-compatible",
+				model: "deepseek-v4.1-flash-1214",
+				cwd: "/workspace",
+				workspace_root: "/workspace",
+			},
+		}));
+		const ctx = {
+			liveSessions: new Map(),
+			restoringWorkspacePaths: new Set(),
+			...localRuntimeContext({ start, updateSessionConnection }),
+		} as unknown as SidecarContext;
+
+		await handleChatSessionCommand(ctx, {
+			action: "start",
+			config: {
+				provider: "plusvibeapi",
+				model: "deepseek-v4.1-flash-1214",
+			},
+		});
+
+		// The runtime keeps the manifest's original provider on this read-only
+		// resume; the sidecar refreshes the stored connection so the session
+		// list (and the next launch) reports the provider the user picked.
+		expect(updateSessionConnection).toHaveBeenCalledWith(
+			"session-resumed",
+			expect.objectContaining({ providerId: "plusvibeapi" }),
+		);
+	});
+
+	it("does not touch the connection when the resumed start keeps the provider", async () => {
+		const updateSessionConnection = vi.fn(async () => undefined);
+		const start = vi.fn(async () => ({
+			sessionId: "session-resumed-same",
+			manifest: {
+				provider: "plusvibeapi",
+				model: "deepseek-v4.1-flash-1214",
+				cwd: "/workspace",
+				workspace_root: "/workspace",
+			},
+		}));
+		const ctx = {
+			liveSessions: new Map(),
+			restoringWorkspacePaths: new Set(),
+			...localRuntimeContext({ start, updateSessionConnection }),
+		} as unknown as SidecarContext;
+
+		await handleChatSessionCommand(ctx, {
+			action: "start",
+			config: {
+				provider: "plusvibeapi",
+				model: "deepseek-v4.1-flash-1214",
+			},
+		});
+
+		expect(updateSessionConnection).not.toHaveBeenCalled();
 	});
 });
 

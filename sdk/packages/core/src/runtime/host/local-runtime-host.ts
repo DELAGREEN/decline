@@ -1924,6 +1924,16 @@ export class LocalRuntimeHost implements RuntimeHost {
 				if (updates.providerId) manifest.provider = updates.providerId;
 				if (updates.modelId) manifest.model = updates.modelId;
 			});
+			// The session list (sidebar, history hydration) reads provider/model
+			// from the sessions table, not the manifest — without this the
+			// stored provider would stay the one the session was created with,
+			// and the next launch would reopen a switched session on the old
+			// provider.
+			await this.invokeOptionalValue("updateSession", {
+				sessionId,
+				...(updates.providerId ? { provider: updates.providerId } : {}),
+				...(updates.modelId ? { model: updates.modelId } : {}),
+			});
 		}
 	}
 

@@ -21,6 +21,8 @@ export function localRuntimeContext(
 					sessionManager: {
 						get: vi.fn(async () => undefined),
 						hasSessionSubscription: () => false,
+						// Connection refreshes after a resumed start (provider switch).
+						updateSessionConnection: vi.fn(async () => undefined),
 						...sessionManager,
 					},
 					hubClient: {

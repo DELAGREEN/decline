@@ -224,6 +224,8 @@ export class UnifiedSessionPersistenceService {
 		prompt?: string | null;
 		metadata?: Record<string, unknown> | null;
 		title?: string | null;
+		provider?: string;
+		model?: string;
 	}): Promise<{ updated: boolean; metadata?: Record<string, unknown> | null }> {
 		for (let attempt = 0; attempt < OCC_MAX_RETRIES; attempt++) {
 			const row = await this.adapter.getSession(input.sessionId);
@@ -258,6 +260,8 @@ export class UnifiedSessionPersistenceService {
 
 			const changed = await this.adapter.updateSession({
 				sessionId: input.sessionId,
+				provider: input.provider,
+				model: input.model,
 				prompt: input.prompt,
 				metadata: hasMetadataChange
 					? Object.keys(baseMeta).length > 0
@@ -272,6 +276,11 @@ export class UnifiedSessionPersistenceService {
 			const { path: manifestPath, manifest } =
 				this.manifestStore.readManifestFile(input.sessionId);
 			if (manifest) {
+				// Keep the manifest's connection in step with the row: history
+				// reads provider/model from the table, while the hub runtime and
+				// recovery paths read the manifest.
+				if (input.provider !== undefined) manifest.provider = input.provider;
+				if (input.model !== undefined) manifest.model = input.model;
 				if (input.prompt !== undefined) {
 					manifest.prompt = input.prompt ?? undefined;
 				}

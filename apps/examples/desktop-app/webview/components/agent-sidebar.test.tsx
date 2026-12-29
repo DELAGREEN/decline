@@ -15,6 +15,7 @@ import type {
 	UseSessionHistoryResult,
 } from "@/hooks/use-session-history";
 import { MODEL_SELECTION_STORAGE_KEY } from "@/lib/model-selection";
+import { ALL_SESSION_ENVIRONMENTS } from "@/lib/session-environment-filter";
 import { SESSION_FOLDERS_STORAGE_KEY } from "@/lib/session-folders";
 import { TASK_WORKTREE_DELETE_WARNING } from "@/lib/work-in-selection";
 import { registerTaskWorktreeRoot } from "@/lib/workspace-paths";
@@ -53,10 +54,13 @@ function makeSessionHistory(
 		hasLoadedHistory?: boolean;
 		isLoadingMore?: boolean;
 		setThreadFolder?: ReturnType<typeof vi.fn>;
+		setEnvironmentFilter?: ReturnType<typeof vi.fn>;
+		environmentFilter?: string;
 	} = {},
 ): UseSessionHistoryResult {
 	return {
 		deleteThread: vi.fn(),
+		environmentFilter: options.environmentFilter ?? ALL_SESSION_ENVIRONMENTS,
 		forkThread: vi.fn(),
 		hasLoadedHistory: options.hasLoadedHistory ?? true,
 		isLoadingMore: options.isLoadingMore ?? false,
@@ -67,6 +71,8 @@ function makeSessionHistory(
 		openThread: vi.fn(),
 		pendingAction: null,
 		renameThread: vi.fn(),
+		sessions: [],
+		setEnvironmentFilter: options.setEnvironmentFilter ?? vi.fn(),
 		setThreadFolder: options.setThreadFolder ?? vi.fn(),
 		threads,
 		unreadSessionIds: new Set<string>(),
@@ -769,6 +775,50 @@ describe("AgentSidebar session organization", () => {
 
 		expect(sessionIsVisible("desktop session 1")).toBe(false);
 		expect(sessionIsVisible("cli session 1")).toBe(true);
+	});
+
+	it("offers the environments in the filter menu and switches the history scope", async () => {
+		const setEnvironmentFilter = vi.fn();
+		await act(async () => {
+			root.render(
+				<SidebarProvider>
+					<AgentSidebar
+						activeSessionId={null}
+						onHome={vi.fn()}
+						onSettingsSectionChange={vi.fn()}
+						sessionHistory={makeSessionHistory(
+							[makeThread("alpha", 1)],
+							vi.fn(),
+							{ setEnvironmentFilter },
+						)}
+						setView={vi.fn()}
+						settingsSection="General"
+						view="chat"
+						environmentProfiles={[
+							{
+								id: "env-localhost",
+								name: "Хост (localhost)",
+								host: "127.0.0.1",
+							},
+						]}
+					/>
+				</SidebarProvider>,
+			);
+		});
+
+		await click(
+			container.querySelector('[aria-label="Filter sessions"]') as Element,
+		);
+		const environmentOption = await vi.waitFor(() => {
+			const option = [
+				...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+			].find((candidate) => candidate.textContent === "Хост (localhost)");
+			expect(option).toBeDefined();
+			return option as HTMLElement;
+		});
+		await click(environmentOption);
+
+		expect(setEnvironmentFilter).toHaveBeenCalledWith("env-localhost");
 	});
 
 	it("keeps the loading state until the first history response arrives", async () => {

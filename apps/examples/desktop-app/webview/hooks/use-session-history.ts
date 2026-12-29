@@ -6,6 +6,11 @@ import { normalizeTitle } from "@/components/utils";
 import { toast } from "@/hooks/use-toast";
 import { humanizeCloudSessionError } from "@/lib/cloud-session-error";
 import { desktopClient } from "@/lib/desktop-client";
+import {
+	ALL_SESSION_ENVIRONMENTS,
+	readSessionEnvironmentFilterFromWindow,
+	writeSessionEnvironmentFilterToWindow,
+} from "@/lib/session-environment-filter";
 import type {
 	SessionHistoryItem,
 	SessionHistoryStatus,
@@ -611,6 +616,12 @@ export function useSessionHistory({
 	const [hasLoadedHistory, setHasLoadedHistory] = useState(false);
 	const [isLoadingMore, setIsLoadingMore] = useState(false);
 	const [mayHaveMoreSessions, setMayHaveMoreSessions] = useState(false);
+	// Which runtime's sessions the history lists: ALL_SESSION_ENVIRONMENTS or
+	// one environment id (Local, an SSH profile). Persisted like the sidebar
+	// sort mode; the sidebar's filter menu drives it.
+	const [environmentFilter, setEnvironmentFilterState] = useState(
+		ALL_SESSION_ENVIRONMENTS,
+	);
 	const [pendingAction, setPendingAction] =
 		useState<SessionPendingAction>(null);
 	const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(
@@ -662,6 +673,7 @@ export function useSessionHistory({
 	);
 	const sessionsRef = useRef<SessionHistoryItem[]>([]);
 	const threadsRef = useRef<SessionThread[]>([]);
+	const environmentFilterRef = useRef(ALL_SESSION_ENVIRONMENTS);
 	const refreshTimeoutRef = useRef<number | null>(null);
 	const scheduledRefreshAtRef = useRef<number | null>(null);
 	const refreshPromiseRef = useRef<Promise<boolean> | null>(null);
@@ -804,14 +816,25 @@ export function useSessionHistory({
 			lastRefreshStartedAtRef.current = Date.now();
 			const sessionsBeforeRefresh = sessionsRef.current;
 			const limit = fetchLimitRef.current;
+			const environmentIdForRequest = environmentFilterRef.current;
 			refreshLimitRef.current = limit;
 			try {
 				const discovered = await desktopClient
-					.invoke<CliDiscoveredSession[]>("list_discovered_sessions", { limit })
+					.invoke<CliDiscoveredSession[]>("list_discovered_sessions", {
+						limit,
+						...(environmentIdForRequest !== ALL_SESSION_ENVIRONMENTS
+							? { environmentId: environmentIdForRequest }
+							: {}),
+					})
 					.catch(() => null);
 				// A scope change queues a fresh request after this one settles.
 				// Its old-account rows must not be applied in the meantime.
 				if (cloudScopeInvalidatedRef.current) return false;
+				// Same for the environment filter: rows of the previous scope
+				// must not land in the list after the user switched it.
+				if (environmentFilterRef.current !== environmentIdForRequest) {
+					return false;
+				}
 				// A rejected request is not an empty history. Treating it as one
 				// would blank the list (the merge below is keyed off the response)
 				// and mark the backend exhausted, hiding sessions that still exist
@@ -948,6 +971,36 @@ export function useSessionHistory({
 		},
 		[refreshSessions],
 	);
+
+	const setEnvironmentFilter = useCallback(
+		(value: string) => {
+			const next = value.trim() || ALL_SESSION_ENVIRONMENTS;
+			writeSessionEnvironmentFilterToWindow(next);
+			if (environmentFilterRef.current === next) return;
+			environmentFilterRef.current = next;
+			setEnvironmentFilterState(next);
+			// The rows on screen belong to the previous scope: forget what it
+			// loaded so the next refresh starts the new scope from page one.
+			fetchLimitRef.current = INITIAL_HISTORY_FETCH_LIMIT;
+			refreshLimitRef.current = 0;
+			loadedLimitRef.current = 0;
+			mayHaveMoreSessionsRef.current = false;
+			setMayHaveMoreSessions(false);
+			scheduleRefresh(0, { force: true });
+		},
+		[scheduleRefresh],
+	);
+
+	useEffect(() => {
+		// Read after mount: the page is pre-rendered with the default, so the
+		// stored scope can only be applied once the window exists.
+		const stored = readSessionEnvironmentFilterFromWindow();
+		if (stored === environmentFilterRef.current) return;
+		environmentFilterRef.current = stored;
+		setEnvironmentFilterState(stored);
+		loadedLimitRef.current = 0;
+		scheduleRefresh(0, { force: true });
+	}, [scheduleRefresh]);
 
 	useEffect(() => {
 		let disposed = false;
@@ -1963,6 +2016,8 @@ export function useSessionHistory({
 	return {
 		getSessionByThreadId,
 		hasLoadedHistory,
+		environmentFilter,
+		setEnvironmentFilter,
 		isLoadingMore,
 		loadAllSessions,
 		loadOlderSessions,

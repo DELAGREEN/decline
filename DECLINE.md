@@ -113,9 +113,24 @@ adb reverse tcp:3131 tcp:3131 # then open the pairing link in the phone browser
 `CLINE_SIDECAR_MOBILE_TOKEN=<token>` still enables serving directly without a
 settings file (dev/test override; the packaged channels strip it).
 
-Not built yet: QR code for the pairing link, push notifications for finished
-turns/approvals, hiding desktop-only controls (terminal, file picker) on small
-screens, a dedicated “back to sessions” affordance in the chat header.
+Mobile UI behaviour:
+
+- **Settings -> Mobile access** shows the pairing link(s) as a copyable list and
+  renders the primary link (LAN address once the sidecar is bound to it) as a
+  QR code (`PairingQr` in `mobile-view.tsx`, encoded locally by the vendored
+  `webview/lib/vendor/qrcode-generator.js`). Scanning it with the phone camera
+  opens the same `?token=` pairing link, so there is no in-app scanner. While
+  the sidecar still answers on loopback only, no QR is drawn: the address would
+  be unreachable from a phone.
+- A paired phone counts as a mobile client (`isMobileRemoteClient()`): it skips
+  onboarding/what’s new, gets a “back to sessions” button in the chat header,
+  does not see the native “Open folder…” workspace picker, and uses the browser
+  Notification API (`lib/desktop-notifications.ts`) instead of the Tauri shell.
+- Push notifications for finished turns/approvals on a phone need HTTPS (and a
+  service worker); the page itself works over plain `http://` on the LAN, and a
+  PWA install likewise wants a secure context.
+- Still desktop-only on small screens: the terminal tab and other
+  hover/keyboard affordances.
 
 ## Building (Fedora, x86_64)
 

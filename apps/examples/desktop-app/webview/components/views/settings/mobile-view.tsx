@@ -2,7 +2,7 @@
 
 import { Switch } from "@cline/ui";
 import { Copy, RefreshCw, Smartphone } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { desktopClient } from "@/lib/desktop-client";
 import { t } from "@/lib/i18n";
@@ -12,10 +12,40 @@ import {
 	pairingLinks,
 	primaryPairingUrl,
 } from "@/lib/mobile-access";
+import qrcode from "@/lib/vendor/qrcode-generator";
 import { PageFrame, PageHeader } from "../page-layout";
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+/** QR code (SVG) for the pairing link, scannable with the phone camera. */
+function PairingQr({ url }: { url: string }) {
+	const markup = useMemo(() => {
+		try {
+			const qr = qrcode(0, "M");
+			qr.addData(url);
+			qr.make();
+			return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+		} catch {
+			return "";
+		}
+	}, [url]);
+	if (!markup) return null;
+	return (
+		<div className="mt-3 flex flex-col gap-2">
+			<div
+				aria-label={t("Pairing QR code")}
+				className="w-44 max-w-full rounded-lg border bg-white p-2 [&_svg]:block [&_svg]:h-auto [&_svg]:w-full"
+				// biome-ignore lint/security/noDangerouslySetInnerHtml: markup comes from the local QR encoder for our own pairing URL
+				dangerouslySetInnerHTML={{ __html: markup }}
+				role="img"
+			/>
+			<p className="text-xs text-muted-foreground">
+				{t("Scan this code with the phone camera.")}
+			</p>
+		</div>
+	);
 }
 
 function CopyButton({ url }: { url: string }) {
@@ -151,6 +181,12 @@ export function MobileAccessContent() {
 								{t("No pairing token yet.")}
 							</p>
 						)}
+						{/* A QR with the loopback link is useless on a phone: it only
+						    decodes to a working link once the sidecar listens on the
+						    LAN (i.e. after the restart below). */}
+						{primary && !needsRestartForLan(info) ? (
+							<PairingQr url={primary} />
+						) : null}
 						<div className="mt-3 flex flex-wrap items-center gap-2">
 							<Button
 								disabled={busy || !info}
@@ -174,6 +210,11 @@ export function MobileAccessContent() {
 						<p className="text-sm text-foreground">
 							{t(
 								"Decline is not reachable from other devices yet. Restart Decline to expose it on the local network.",
+							)}
+						</p>
+						<p className="mt-1 text-sm text-muted-foreground">
+							{t(
+								"The QR code appears after the restart, once the link works from a phone.",
 							)}
 						</p>
 						<Button

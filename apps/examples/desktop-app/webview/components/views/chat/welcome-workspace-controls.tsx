@@ -40,6 +40,7 @@ import {
 	normalizeCloudRepositoryUrl,
 	preferredCloudBranch,
 } from "@/lib/cloud-repositories";
+import { isMobileRemoteClient } from "@/lib/mobile-client";
 import { scrollCurrentOptionIntoView } from "@/lib/scroll-current-option";
 import { cn } from "@/lib/utils";
 import type { WorkIn } from "@/lib/work-in-selection";
@@ -764,16 +765,20 @@ function WorkspacePicker({
 								})
 							)}
 						</div>
-						<Button
-							className="mt-0.5 w-full justify-start text-xs text-muted-foreground"
-							disabled={switching || picking || selectingChat}
-							onClick={() => void handleAddWorkspace()}
-							size="sm"
-							variant="ghost"
-						>
-							<Plus className="size-3" />
-							{picking ? "Opening folder picker..." : "Open folder..."}
-						</Button>
+						{/* The folder picker opens a native dialog on the desktop, which
+						    a paired phone can neither see nor use. */}
+						{isMobileRemoteClient() ? null : (
+							<Button
+								className="mt-0.5 w-full justify-start text-xs text-muted-foreground"
+								disabled={switching || picking || selectingChat}
+								onClick={() => void handleAddWorkspace()}
+								size="sm"
+								variant="ghost"
+							>
+								<Plus className="size-3" />
+								{picking ? "Opening folder picker..." : "Open folder..."}
+							</Button>
+						)}
 						<Button
 							className="w-full justify-start text-xs text-muted-foreground"
 							disabled={switching || picking || selectingChat}

@@ -5,6 +5,7 @@ import {
 	requestPermission,
 } from "@tauri-apps/plugin-notification";
 import { desktopClient, isTauriAvailable } from "@/lib/desktop-client";
+import { isMobileRemoteClient } from "@/lib/mobile-client";
 import { eventEnvironmentId, sessionKey } from "./session-identity";
 
 const DESKTOP_NOTIFICATION_SETTINGS_STORAGE_KEY =
@@ -149,9 +150,24 @@ export function writeDesktopNotificationSettings(
 	return normalized;
 }
 
+/**
+ * A paired phone/browser (LAN web client) gets notifications through the
+ * standard Notification API instead of the Tauri shell. Browsers only expose
+ * it in secure contexts, so plain `http://<lan-ip>` shows no permission at all.
+ */
+function browserNotificationsAvailable(): boolean {
+	return (
+		!isTauriAvailable() &&
+		isMobileRemoteClient() &&
+		typeof Notification !== "undefined"
+	);
+}
+
 export async function getDesktopNotificationPermission(): Promise<DesktopNotificationPermission> {
 	if (!isTauriAvailable()) {
-		return "unsupported";
+		return browserNotificationsAvailable()
+			? Notification.permission
+			: "unsupported";
 	}
 	try {
 		if (await isPermissionGranted()) {
@@ -167,7 +183,17 @@ export async function getDesktopNotificationPermission(): Promise<DesktopNotific
 
 export async function requestDesktopNotificationPermission(): Promise<DesktopNotificationPermission> {
 	if (!isTauriAvailable()) {
-		return "unsupported";
+		if (!browserNotificationsAvailable()) {
+			return "unsupported";
+		}
+		if (Notification.permission !== "default") {
+			return Notification.permission;
+		}
+		try {
+			return await Notification.requestPermission();
+		} catch {
+			return "unsupported";
+		}
 	}
 	try {
 		if (await isPermissionGranted()) {
@@ -197,6 +223,15 @@ function notificationSound(): string {
 }
 
 async function isMainWindowFocused(): Promise<boolean> {
+	if (!isTauriAvailable()) {
+		// A phone page only counts as "focused" while it is visible and active:
+		// backgrounded tabs/apps get no focus and should still notify.
+		return (
+			typeof document !== "undefined" &&
+			document.visibilityState === "visible" &&
+			document.hasFocus()
+		);
+	}
 	try {
 		const { getCurrentWindow } = await import("@tauri-apps/api/window");
 		return await getCurrentWindow().isFocused();
@@ -266,7 +301,7 @@ function addSeenRequest(seen: Set<string>, requestId: string): boolean {
 }
 
 export function watchDesktopNotifications(): () => void {
-	if (!isTauriAvailable()) {
+	if (!isTauriAvailable() && !browserNotificationsAvailable()) {
 		return () => {};
 	}
 
@@ -295,6 +330,24 @@ export function watchDesktopNotifications(): () => void {
 			return;
 		}
 		if ((await ensurePermission()) !== "granted" || disposed) {
+			return;
+		}
+		if (!isTauriAvailable()) {
+			try {
+				const notification = new Notification(input.title, {
+					body: concise(input.body),
+					icon: "/icon-192.png",
+					// One notification per session: a newer event replaces the old one.
+					tag: input.sessionId,
+					silent: !preference.sound,
+				});
+				notification.onclick = () => {
+					window.focus();
+					notification.close();
+				};
+			} catch {
+				// Browser notifications are best-effort.
+			}
 			return;
 		}
 		try {

@@ -7,7 +7,11 @@
         "defaultBranch": "main"
     },
     "files": {
-        "ignoreUnknown": true
+        "ignoreUnknown": true,
+        "includes": [
+            "**",
+            "!**/vendor/**"
+        ]
     },
     "formatter": {
         "enabled": true,

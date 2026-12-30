@@ -1377,6 +1377,11 @@ function App() {
 											onNewThread={handleNewThread}
 											onOpenSession={handleOpenSession}
 											onOpenSessionById={handleOpenSessionById}
+											onBackToSessions={
+												isMobileRemoteClient()
+													? () => handleViewChange("sessions")
+													: undefined
+											}
 											onOpenSetup={handleOpenSetup}
 											onOpenModelSettings={() =>
 												handleSettingsSectionChange("Providers")
@@ -1517,6 +1522,7 @@ function ChatThreadPane({
 	onAddSshHost,
 	onDeleteSession,
 	onNewThread,
+	onBackToSessions,
 	onOpenSession,
 	onOpenSessionById,
 	onOpenSetup,
@@ -1553,6 +1559,8 @@ function ChatThreadPane({
 	onAddSshHost: () => void;
 	onDeleteSession?: (sessionId: string, threadId?: string) => void;
 	onNewThread?: () => void;
+	/** Mobile clients only: jump back to the sessions list from the header. */
+	onBackToSessions?: () => void;
 	onOpenSession?: (
 		session: SessionHistoryItem,
 		initialPromptDraft?: string,
@@ -3452,6 +3460,7 @@ function ChatThreadPane({
 								diff={isCloudSession ? undefined : headerDiff}
 								onDeleteSession={requestDeleteSession}
 								onNewThread={onNewThread}
+								onBackToSessions={onBackToSessions}
 								onToggleFiles={canBrowseFiles ? toggleFilesPanel : undefined}
 								filesOpen={filesPanelVisible}
 								pullRequest={isCloudSession ? undefined : pullRequestSource}

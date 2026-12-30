@@ -3,6 +3,7 @@
 import { AgentConversationHeader, SessionStatus } from "@cline/ui";
 import {
 	AlertCircle,
+	ArrowLeft,
 	Bot,
 	Check,
 	ChevronRight,
@@ -45,6 +46,8 @@ type AgentHeaderProps = {
 	renamingTitle?: boolean;
 	onRenameTitle?: (nextTitle: string) => Promise<void> | void;
 	onNewThread?: () => void;
+	/** Mobile clients only: returns to the sessions list. */
+	onBackToSessions?: () => void;
 	onDeleteSession?: () => void;
 	canDeleteSession?: boolean;
 	deletingSession?: boolean;
@@ -84,6 +87,7 @@ function AgentHeaderImpl({
 	renamingTitle,
 	onRenameTitle,
 	onNewThread,
+	onBackToSessions,
 	onDeleteSession,
 	canDeleteSession,
 	deletingSession,
@@ -241,6 +245,18 @@ function AgentHeaderImpl({
 				) : null
 			}
 		>
+			{onBackToSessions ? (
+				<Button
+					aria-label="Back to sessions"
+					onClick={onBackToSessions}
+					size="icon-xs"
+					title="Back to sessions"
+					type="button"
+					variant="toolbar"
+				>
+					<ArrowLeft className="size-4" />
+				</Button>
+			) : null}
 			<SessionStatus
 				className="shrink-0 font-mono"
 				label={`Session status: ${status}`}

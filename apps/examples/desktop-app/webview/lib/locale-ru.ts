@@ -942,10 +942,16 @@ export const RU_STRINGS: Record<string, string> = {
 	"Only devices that open the pairing link below can connect.":
 		"Подключиться смогут только устройства, открывшие ссылку сопряжения ниже.",
 	"Pairing link": "Ссылка сопряжения",
+	"Pairing QR code": "QR-код для сопряжения",
+	"Scan this code with the phone camera.":
+		"Отсканируйте этот код камерой телефона.",
+	"The QR code appears after the restart, once the link works from a phone.":
+		"QR-код появится после перезапуска, когда ссылка заработает с телефона.",
 	"Copy link": "Скопировать ссылку",
 	recommended: "рекомендуется",
 	"No pairing token yet.": "Токена сопряжения пока нет.",
 	"New pairing token": "Новый токен сопряжения",
+	"Back to sessions": "К сессиям",
 	"Paired devices will have to open the new link.":
 		"Сопряжённым устройствам придётся открыть новую ссылку.",
 	"Decline is not reachable from other devices yet. Restart Decline to expose it on the local network.":

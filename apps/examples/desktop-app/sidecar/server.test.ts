@@ -33,6 +33,21 @@ function createTelemetryHandler(capture = vi.fn()) {
 	};
 }
 
+/**
+ * Handler for a sidecar bound to the LAN (`CLINE_SIDECAR_HOST=0.0.0.0`): the
+ * fifth parameter mirrors that bind so the originless local-integration
+ * allowance is off.
+ */
+function createLanHandler(onShutdown = vi.fn()) {
+	return createFetchHandler(
+		{} as SidecarContext,
+		onShutdown,
+		TEST_APPROVAL_TOKEN,
+		null,
+		true,
+	);
+}
+
 describe("sidecar WebSocket payload limit", () => {
 	it("accepts every recording allowed by the voice input size limit", () => {
 		const handler = createWebSocketHandler({} as SidecarContext);
@@ -184,6 +199,95 @@ describe("sidecar HTTP origin checks", () => {
 		);
 
 		expect(server.upgrade).not.toHaveBeenCalled();
+	});
+});
+
+describe("LAN-exposed sidecar hardening", () => {
+	it("does not trust originless clients once bound to the LAN", async () => {
+		const server = createTestServer();
+		const handler = createLanHandler();
+
+		// No Origin header at all, with or without the approval token.
+		const withoutToken = await handler(
+			new Request("http://192.168.1.5:3126/transport"),
+			server,
+		);
+		expect(withoutToken?.status).toBe(404);
+
+		const withToken = await handler(
+			new Request(
+				`http://192.168.1.5:3126/transport?approval_token=${TEST_APPROVAL_TOKEN}`,
+			),
+			server,
+		);
+		expect(withToken?.status).toBe(404);
+		expect(server.upgrade).not.toHaveBeenCalled();
+	});
+
+	it("requires the approval token for a same-origin LAN page", async () => {
+		const server = createTestServer();
+		const response = await createLanHandler()(
+			new Request("http://192.168.1.5:3126/transport", {
+				headers: { origin: "http://192.168.1.5:3126" },
+			}),
+			server,
+		);
+
+		expect(response?.status).toBe(401);
+		expect(server.upgrade).not.toHaveBeenCalled();
+	});
+
+	it("still connects the paired LAN page that carries the approval token", async () => {
+		const server = createTestServer();
+		await createLanHandler()(
+			new Request(
+				`http://192.168.1.5:3126/transport?approval_token=${TEST_APPROVAL_TOKEN}`,
+				{ headers: { origin: "http://192.168.1.5:3126" } },
+			),
+			server,
+		);
+
+		expect(server.upgrade).toHaveBeenCalledWith(expect.any(Request), {
+			data: { canApproveTools: true },
+		});
+	});
+
+	it("keeps connecting the desktop webview (trusted origin + token) on a LAN bind", async () => {
+		const server = createTestServer();
+		await createLanHandler()(
+			new Request(
+				`http://127.0.0.1:3126/transport?approval_token=${TEST_APPROVAL_TOKEN}`,
+				{ headers: { origin: "tauri://localhost" } },
+			),
+			server,
+		);
+
+		expect(server.upgrade).toHaveBeenCalledWith(expect.any(Request), {
+			data: { canApproveTools: true },
+		});
+	});
+
+	it("rejects originless state-changing endpoints on a LAN bind", async () => {
+		const onShutdown = vi.fn();
+		const server = createTestServer();
+		const handler = createLanHandler(onShutdown);
+
+		const shutdown = await handler(
+			new Request("http://192.168.1.5:3126/shutdown", { method: "POST" }),
+			server,
+		);
+		expect(shutdown?.status).toBe(403);
+
+		const telemetry = await handler(
+			new Request("http://192.168.1.5:3126/telemetry/error", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ operation: "webview.uncaught_error" }),
+			}),
+			server,
+		);
+		expect(telemetry?.status).toBe(403);
+		expect(onShutdown).not.toHaveBeenCalled();
 	});
 });
 

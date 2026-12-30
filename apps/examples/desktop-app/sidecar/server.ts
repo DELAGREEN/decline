@@ -12,7 +12,7 @@ import {
 } from "./context";
 import { fetchMarketplaceCatalog } from "./marketplace";
 import { cancelMcpOAuthAuthorizationsForOwner } from "./mcp-oauth";
-import { resolveMobileWebConfig } from "./mobile-access";
+import { isLanExposed, resolveMobileWebConfig } from "./mobile-access";
 import { createMobileWebHandler, type MobileWebOptions } from "./mobile-web";
 import { cancelProviderOAuthLoginsForOwner } from "./oauth-login";
 import {
@@ -98,11 +98,16 @@ function isSameOriginRequest(req: Request): boolean {
 	}
 }
 
-function isTrustedRequestOrigin(req: Request): boolean {
+/**
+ * Requests without an `Origin` header come from local integrations (CLI tools,
+ * scripts) and are only acceptable while the sidecar is bound to loopback.
+ * Once it listens on the LAN (`CLINE_SIDECAR_HOST=0.0.0.0`), an originless
+ * client could be any machine on the network, so it must not be trusted.
+ */
+function isTrustedRequestOrigin(req: Request, allowOriginless = true): boolean {
 	const origin = readOrigin(req);
-	return (
-		!origin || TRUSTED_BROWSER_ORIGINS.has(origin) || isSameOriginRequest(req)
-	);
+	if (!origin) return allowOriginless;
+	return TRUSTED_BROWSER_ORIGINS.has(origin) || isSameOriginRequest(req);
 }
 
 function corsHeaders(req: Request): Record<string, string> {
@@ -242,12 +247,17 @@ export function createFetchHandler(
 	onShutdown?: (reason?: string) => Promise<void>,
 	approvalToken = "",
 	mobileWeb?: Omit<MobileWebOptions, "approvalToken"> | null,
+	lanExposed = isLanExposed(),
 ) {
+	// Originless clients (local CLI/scripts) are only acceptable on loopback;
+	// on a LAN bind every request must carry a trusted origin, and the
+	// transport additionally requires the per-instance approval token.
+	const allowOriginless = !lanExposed;
 	return async (req: Request, server: SidecarServer) => {
 		const url = new URL(req.url);
 
 		if (req.method === "OPTIONS") {
-			if (!isTrustedRequestOrigin(req)) {
+			if (!isTrustedRequestOrigin(req, allowOriginless)) {
 				return new Response(null, { status: 403 });
 			}
 			return new Response(null, { status: 204, headers: corsHeaders(req) });
@@ -264,20 +274,31 @@ export function createFetchHandler(
 			);
 		}
 
-		if (
-			url.pathname === "/transport" &&
-			isTrustedRequestOrigin(req) &&
-			server.upgrade(req, {
-				data: {
-					// Originless clients remain supported for local integrations, but only
-					// the browser-hosted desktop UI may receive or resolve approvals.
-					canApproveTools:
-						Boolean(readOrigin(req)) &&
-						hasValidApprovalToken(url, approvalToken),
-				},
-			})
-		) {
-			return undefined;
+		if (url.pathname === "/transport") {
+			const originTrusted = isTrustedRequestOrigin(req, allowOriginless);
+			const tokenValid = hasValidApprovalToken(url, approvalToken);
+			if (originTrusted && lanExposed && !tokenValid) {
+				// A LAN-exposed sidecar only hands out the transport to clients
+				// that know the per-instance approval token (desktop shell and
+				// the paired mobile page both get it injected).
+				return createJsonResponse(
+					req,
+					{ error: "approval token required" },
+					401,
+				);
+			}
+			if (
+				originTrusted &&
+				server.upgrade(req, {
+					data: {
+						// Originless clients remain supported for local integrations, but only
+						// the browser-hosted desktop UI may receive or resolve approvals.
+						canApproveTools: Boolean(readOrigin(req)) && tokenValid,
+					},
+				})
+			) {
+				return undefined;
+			}
 		}
 
 		if (url.pathname === "/api/marketplace/catalog") {
@@ -296,7 +317,7 @@ export function createFetchHandler(
 		}
 
 		if (url.pathname === "/telemetry/error" && req.method === "POST") {
-			if (!isTrustedRequestOrigin(req)) {
+			if (!isTrustedRequestOrigin(req, allowOriginless)) {
 				return createJsonResponse(req, { ok: false }, 403);
 			}
 			try {
@@ -364,7 +385,7 @@ export function createFetchHandler(
 		}
 
 		if (url.pathname === "/shutdown" && req.method === "POST") {
-			if (!isTrustedRequestOrigin(req)) {
+			if (!isTrustedRequestOrigin(req, allowOriginless)) {
 				return new Response(JSON.stringify({ ok: false }), {
 					status: 403,
 					headers: jsonHeaders(req),

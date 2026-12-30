@@ -88,8 +88,14 @@ How serving works:
   `window.__SIDECAR_WS_ENDPOINT__` (with the per-instance approval token) and
   `window.__DECLINE_MOBILE_CLIENT__ = true` into `index.html`.
 - Requests from the served page are trusted as same-origin (`Origin` host ==
-  request host) so tool approvals work; any other origin is still rejected and
-  the WebSocket keeps requiring the approval token.
+  request host) so tool approvals work; any other origin is still rejected.
+- While the sidecar is bound to the LAN (`CLINE_SIDECAR_HOST=0.0.0.0`) the
+  transport stops trusting **originless** clients (those used to be the local
+  CLI/scripts allowance on loopback) and `/transport` additionally requires the
+  per-instance approval token (401 otherwise). The desktop shell and the paired
+  page both receive that token, so they keep working; anything else on the
+  network is refused. `isTrustedRequestOrigin` in `server.ts` and the
+  `LAN-exposed sidecar hardening` tests cover this.
 - `get_mobile_access` / `set_mobile_access` (sidecar commands) read/update the
   settings; changing them requires a trusted connection and works without a
   restart (the token is read per request).
@@ -135,6 +141,23 @@ Mobile UI behaviour:
   PWA install likewise wants a secure context.
 - Still desktop-only on small screens: the terminal tab and other
   hover/keyboard affordances.
+
+Network checklist (Fedora):
+
+- The sidecar listens on port `3126` (override with `CLINE_SIDECAR_PORT`).
+  Fedora ships firewalld enabled and it drops incoming connections, so open the
+  port for your trusted zone — otherwise the phone cannot reach the desktop:
+  ```bash
+  sudo firewall-cmd --add-port=3126/tcp --permanent && sudo firewall-cmd --reload
+  ```
+- Enable the feature only on networks you trust: the pairing token is the only
+  gate and plain `http://` is not encrypted. On a shared/untrusted network keep
+  the port closed and reach it over a VPN (WireGuard/Tailscale) or a TLS reverse
+  proxy instead of exposing it directly.
+- Browser notifications, `navigator.clipboard` and installing the PWA need a
+  **secure context**: they work on `http://localhost` (e.g. via `adb reverse`)
+  and over HTTPS (Tailscale Serve / reverse proxy), but not on plain
+  `http://<lan-ip>`. The chat itself does not need them.
 
 ## Building (Fedora, x86_64)
 
@@ -186,6 +209,12 @@ The repack script reuses the payload of the rpm Tauri produced, disables post-in
 | `scripts/build-desktop-runtime.ts` | CLI binary name from `CLINE_DESKTOP_CLI_NAME` |
 | `sidecar/cline-import.ts` | copy settings/history from the original Cline install |
 | `sidecar/feature-flags.ts` | `CLINE_PROVIDER_STAGE` override |
+| `sidecar/mobile-access.ts` | LAN web client settings (`mobile-access.json`), pairing token, LAN links |
+| `sidecar/mobile-web.ts` | serves the built web UI to a paired device (token gate, cookie, injected transport) |
+| `webview/components/views/settings/mobile-view.tsx` | Settings → Mobile access (toggle, pairing links, QR) |
+| `webview/lib/mobile-access.ts`, `webview/lib/mobile-client.ts` | pairing link helpers, mobile-client flag |
+| `webview/lib/vendor/qrcode-generator.*` | vendored QR encoder (MIT) for the pairing QR code |
+| `webview/public/manifest.webmanifest`, `webview/public/icon-192.png` | PWA manifest and icon |
 | `webview/lib/session-folders.ts`, `webview/components/agent-sidebar.tsx` (`FolderRow`) | sidebar session folders (drag & drop, context menu, persistence) |
 | `webview/lib/brand.ts` | `rebrandText`, `displayVersion` |
 | `webview/lib/i18n.ts`, `webview/lib/locale-ru.ts`, `webview/lib/dom-translate.ts` | localization + DOM pass |
@@ -199,4 +228,5 @@ The repack script reuses the payload of the rpm Tauri produced, disables post-in
 - Automatic updates are disabled on purpose; install a new rpm to upgrade.
 - The marketplace catalog is still the upstream one (GitHub Pages); only cline.bot account/cloud/connector surfaces are retired.
 - `evals/cline-bench` is an upstream git submodule and is not populated in a default checkout.
+- The mobile web client is plain `http://` on the LAN: no push notifications, no service worker/offline, no PWA install prompt and no clipboard API without HTTPS (see the mobile section).
 

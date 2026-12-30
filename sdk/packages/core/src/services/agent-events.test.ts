@@ -42,7 +42,10 @@ function createTelemetryHarness() {
 	return { adapter, telemetry };
 }
 
-function createContext(telemetry: TelemetryService): AgentEventContext {
+function createContext(
+	telemetry: TelemetryService,
+	messages: unknown[] = [],
+): AgentEventContext {
 	const config = {
 		providerId: "cline",
 		modelId: "anthropic/claude-haiku-4.5",
@@ -54,7 +57,7 @@ function createContext(telemetry: TelemetryService): AgentEventContext {
 		config,
 		runtime: {},
 		agent: {
-			getMessages: () => [],
+			getMessages: () => messages,
 		},
 		turnUsageBaseline: createInitialAccumulatedUsage(),
 	} as unknown as ActiveSession;
@@ -196,5 +199,57 @@ describe("handleAgentEvent task.tokens emission", () => {
 		);
 
 		expect(tokenUsageEmits(adapter)).toHaveLength(0);
+	});
+});
+
+describe("handleAgentEvent transcript persistence", () => {
+	it("flushes the user prompt when the first iteration starts", () => {
+		const { telemetry } = createTelemetryHarness();
+		const messages = [{ role: "user", content: "hello" }];
+		const ctx = createContext(telemetry, messages);
+
+		handleAgentEvent(ctx, {
+			type: "iteration_start",
+			iteration: 1,
+		} as AgentEvent);
+
+		expect(ctx.persistMessages).toHaveBeenCalledWith(
+			"sess-tokens",
+			messages,
+			ctx.config.systemPrompt,
+		);
+	});
+
+	it("skips the iteration-start flush when the last message is not a user prompt", () => {
+		const { telemetry } = createTelemetryHarness();
+		const ctx = createContext(telemetry, [
+			{ role: "assistant", content: "hi" },
+		]);
+
+		handleAgentEvent(ctx, {
+			type: "iteration_start",
+			iteration: 2,
+		} as AgentEvent);
+
+		expect(ctx.persistMessages).not.toHaveBeenCalled();
+	});
+
+	it("still flushes on iteration_end regardless of the last message role", () => {
+		const { telemetry } = createTelemetryHarness();
+		const messages = [{ role: "assistant", content: "hi" }];
+		const ctx = createContext(telemetry, messages);
+
+		handleAgentEvent(ctx, {
+			type: "iteration_end",
+			iteration: 1,
+			hadToolCalls: false,
+			toolCallCount: 0,
+		} as AgentEvent);
+
+		expect(ctx.persistMessages).toHaveBeenCalledWith(
+			"sess-tokens",
+			messages,
+			ctx.config.systemPrompt,
+		);
 	});
 });

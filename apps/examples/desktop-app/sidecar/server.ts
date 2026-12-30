@@ -3,15 +3,20 @@ import { captureSdkError } from "@cline/shared";
 import type { DesktopTransportRequest } from "../webview/lib/desktop-transport";
 import { MAX_DESKTOP_TRANSPORT_PAYLOAD_BYTES } from "../webview/lib/voice-input-limits";
 import { handleCommand } from "./commands";
+import { abandonComposioConnectsForOwner } from "./composio";
 import {
 	cancelSidecarToolApprovalsForOwner,
 	encodeSidecarEvent,
 	sendEvent,
 	syncSidecarApprovalReadiness,
 } from "./context";
-import { abandonComposioConnectsForOwner } from "./composio";
 import { fetchMarketplaceCatalog } from "./marketplace";
 import { cancelMcpOAuthAuthorizationsForOwner } from "./mcp-oauth";
+import {
+	createMobileWebHandler,
+	type MobileWebOptions,
+	resolveMobileWebOptions,
+} from "./mobile-web";
 import { cancelProviderOAuthLoginsForOwner } from "./oauth-login";
 import {
 	BunRuntime,
@@ -68,9 +73,39 @@ function readOrigin(req: Request): string | undefined {
 	return origin ? origin : undefined;
 }
 
+function readRequestHost(req: Request): string | undefined {
+	const header = req.headers.get("host")?.trim();
+	if (header) return header;
+	try {
+		return new URL(req.url).host;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * True when the request comes from a page this sidecar itself served (the
+ * LAN/mobile web UI): the browser's Origin matches the Host it addressed.
+ * Same-origin pages are our own code, so they get the same trust as the
+ * bundled desktop webview, including tool approvals (guarded separately by
+ * the approval token).
+ */
+function isSameOriginRequest(req: Request): boolean {
+	const origin = readOrigin(req);
+	const host = readRequestHost(req);
+	if (!origin || !host) return false;
+	try {
+		return new URL(origin).host === host;
+	} catch {
+		return false;
+	}
+}
+
 function isTrustedRequestOrigin(req: Request): boolean {
 	const origin = readOrigin(req);
-	return !origin || TRUSTED_BROWSER_ORIGINS.has(origin);
+	return (
+		!origin || TRUSTED_BROWSER_ORIGINS.has(origin) || isSameOriginRequest(req)
+	);
 }
 
 function corsHeaders(req: Request): Record<string, string> {
@@ -209,7 +244,18 @@ export function createFetchHandler(
 	ctx: SidecarContext,
 	onShutdown?: (reason?: string) => Promise<void>,
 	approvalToken = "",
+	mobileWeb?: Omit<MobileWebOptions, "approvalToken"> | null,
 ) {
+	// `undefined` means "use the environment" (CLINE_SIDECAR_WEB_DIR +
+	// CLINE_SIDECAR_MOBILE_TOKEN); `null` explicitly disables LAN serving.
+	const mobileWebConfig =
+		mobileWeb === undefined ? resolveMobileWebOptions() : mobileWeb;
+	const mobileWebHandler = mobileWebConfig
+		? createMobileWebHandler({
+				...mobileWebConfig,
+				approvalToken,
+			})
+		: null;
 	return async (req: Request, server: SidecarServer) => {
 		const url = new URL(req.url);
 
@@ -348,6 +394,12 @@ export function createFetchHandler(
 			return new Response(JSON.stringify({ ok: true }), {
 				headers: jsonHeaders(req),
 			});
+		}
+
+		// LAN/mobile web UI: serves the built webview to a paired device.
+		if (mobileWebHandler) {
+			const handled = await mobileWebHandler(req, url);
+			if (handled) return handled;
 		}
 
 		return new Response("Not found", { status: 404 });

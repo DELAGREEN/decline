@@ -138,6 +138,7 @@ import {
 } from "@/lib/keybindings";
 import { createLatestSuccessfulRequestGate } from "@/lib/latest-successful-request";
 import { createLocalEnvironmentSelection } from "@/lib/local-environment-selection";
+import { isMobileRemoteClient } from "@/lib/mobile-client";
 import { writeExecutionTargetToWindow } from "@/lib/model-selection";
 import {
 	hasCompletedOnboarding,
@@ -581,6 +582,14 @@ function App() {
 	useAppUpdate();
 
 	useEffect(() => {
+		if (isMobileRemoteClient()) {
+			// A phone/browser paired to a configured desktop is a remote
+			// control, not a fresh install: providers, keys and history live
+			// on the desktop, so skip onboarding and the catch-up dialog.
+			setShowOnboarding(false);
+			setWhatsNew(null);
+			return;
+		}
 		const onboarded = hasCompletedOnboarding();
 		setShowOnboarding(!onboarded);
 		// Returning users get the catch-up once; first-run users see onboarding
@@ -1264,7 +1273,7 @@ function App() {
 				>
 					<div
 						aria-hidden={showOnboarding ? true : undefined}
-						className="flex h-screen w-full overflow-hidden bg-background text-foreground"
+						className="flex h-dvh w-full overflow-hidden bg-background text-foreground"
 						// The onboarding overlay is opaque and sits on top of the whole
 						// shell; hiding the shell keeps its aurora + animations from
 						// being composited every frame underneath while it still mounts

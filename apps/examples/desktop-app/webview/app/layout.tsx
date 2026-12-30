@@ -55,7 +55,7 @@ export default function RootLayout({
 					id="cline-hub-theme-bootstrap"
 				/>
 			</head>
-			<body className="h-full min-h-screen font-sans antialiased">
+			<body className="h-full min-h-dvh font-sans antialiased">
 				<DesktopErrorTelemetry />
 				<NativeShell />
 				<LocaleSync />

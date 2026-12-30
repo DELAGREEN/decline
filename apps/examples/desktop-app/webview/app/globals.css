@@ -25,7 +25,7 @@
 	html,
 	body {
 		height: 100%;
-		min-height: 100vh;
+		min-height: 100dvh;
 		overflow: hidden;
 		/* Keep scroll momentum inside the app: without this, hitting the end
 		 * of an inner scroller rubber-bands the whole window like a web page. */

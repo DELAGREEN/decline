@@ -274,6 +274,10 @@ export const RU_STRINGS: Record<string, string> = {
 	"Open folder...": "Открыть папку…",
 	"Opening folder picker...": "Открытие выбора папки…",
 	"Do you trust the files in this folder?": "Доверять файлам в этой папке?",
+	"Trust folder": "Доверять папке",
+	"Don't trust": "Не доверять",
+	"Cline automatically loads rules, skills, hooks, and plugins from this folder, and can read, edit, and run its files. Only continue if you trust where it came from.":
+		"Decline автоматически загружает правила, навыки, хуки и плагины из этой папки, а также может читать, изменять и запускать её файлы. Продолжайте, только если доверяете источнику.",
 	"Streaming transcription network connection was lost":
 		"Потеряно сетевое соединение потоковой транскрибации",
 	"Configure a model provider to set up voice input":
@@ -1043,4 +1047,18 @@ export const RU_PATTERNS: RuPattern[] = [
 	},
 	{ pattern: /^Select all (.+) sessions$/, replace: "Выбрать все сессии: $1" },
 	{ pattern: /^New terminal \((\d+)\)$/, replace: "Новый терминал ($1)" },
+	{ pattern: /^Thought for (.+)$/, replace: "Думал $1" },
+	{ pattern: /^Reading file$/, replace: "Читаю файл" },
+	{ pattern: /^Read file$/, replace: "Прочитан файл" },
+	{ pattern: /^Running command$/, replace: "Выполняю команду" },
+	{ pattern: /^Ran command$/, replace: "Команда выполнена" },
+	{ pattern: /^Running (\d+) commands?$/, replace: "Выполняю команд: $1" },
+	{ pattern: /^Ran (\d+) commands?$/, replace: "Выполнено команд: $1" },
+	{ pattern: /^Running (.+)$/, replace: "Выполняю: $1" },
+	{ pattern: /^Editing file$/, replace: "Правлю файл" },
+	{ pattern: /^Edited file$/, replace: "Файл изменён" },
+	{ pattern: /^Creating file$/, replace: "Создаю файл" },
+	{ pattern: /^Created file$/, replace: "Файл создан" },
+	{ pattern: /^Searching files$/, replace: "Ищу файлы" },
+	{ pattern: /^Searched files$/, replace: "Файлы найдены" },
 ];

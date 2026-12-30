@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
 	MAX_RECORDED_AUDIO_BASE64_BYTES,
@@ -153,6 +156,77 @@ describe("sidecar HTTP origin checks", () => {
 		expect(server.upgrade).toHaveBeenCalledWith(expect.any(Request), {
 			data: { canApproveTools: false },
 		});
+	});
+
+	it("trusts the same-origin web UI the sidecar serves to a LAN device", async () => {
+		const server = createTestServer();
+		await createHandler()(
+			new Request(
+				`http://192.168.1.5:3126/transport?approval_token=${TEST_APPROVAL_TOKEN}`,
+				{ headers: { origin: "http://192.168.1.5:3126" } },
+			),
+			server,
+		);
+
+		expect(server.upgrade).toHaveBeenCalledWith(expect.any(Request), {
+			data: { canApproveTools: true },
+		});
+	});
+
+	it("keeps rejecting a different origin on the LAN address", async () => {
+		const server = createTestServer();
+		await createHandler()(
+			new Request(
+				`http://192.168.1.5:3126/transport?approval_token=${TEST_APPROVAL_TOKEN}`,
+				{ headers: { origin: "http://evil.example" } },
+			),
+			server,
+		);
+
+		expect(server.upgrade).not.toHaveBeenCalled();
+	});
+});
+
+describe("LAN web UI serving", () => {
+	it("serves the app shell only with the pairing token", async () => {
+		const webDir = mkdtempSync(path.join(os.tmpdir(), "sidecar-web-"));
+		writeFileSync(
+			path.join(webDir, "index.html"),
+			"<html><head></head><body>app</body></html>",
+		);
+		try {
+			const handler = createFetchHandler(
+				{} as SidecarContext,
+				vi.fn(),
+				TEST_APPROVAL_TOKEN,
+				{ webDir, token: "pair" },
+			);
+			const server = createTestServer();
+
+			const denied = await handler(
+				new Request("http://192.168.1.5:3126/"),
+				server,
+			);
+			expect(denied?.status).toBe(401);
+
+			const allowed = await handler(
+				new Request("http://192.168.1.5:3126/?token=pair"),
+				server,
+			);
+			expect(allowed?.status).toBe(200);
+			expect(await allowed?.text()).toContain(
+				`approval_token=${TEST_APPROVAL_TOKEN}`,
+			);
+
+			// The API keeps working alongside the static app.
+			const health = await handler(
+				new Request("http://192.168.1.5:3126/health"),
+				server,
+			);
+			expect(health?.status).toBe(200);
+		} finally {
+			rmSync(webDir, { recursive: true, force: true });
+		}
 	});
 });
 

@@ -179,6 +179,31 @@ fn profile_cline_provider_stage(product_name: Option<&str>) -> Option<&'static s
     .then_some(SIDE_BY_SIDE_CLINE_PROVIDER_STAGE)
 }
 
+/// Reads the mobile-access flag written by the desktop settings UI
+/// (`<CLINE_DIR>/data/settings/mobile-access.json`, see
+/// `sidecar/mobile-access.ts`). When enabled, the sidecar must bind to the
+/// LAN (`CLINE_SIDECAR_HOST=0.0.0.0`) and serve the bundled web UI.
+fn mobile_access_enabled(data_dir: Option<&Path>) -> bool {
+    let Some(data_dir) = data_dir else {
+        return false;
+    };
+    let path = data_dir
+        .join("data")
+        .join("settings")
+        .join("mobile-access.json");
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("enabled")
+                .and_then(|enabled| enabled.as_bool())
+        })
+        .unwrap_or(false)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateStatus {
@@ -694,6 +719,21 @@ fn spawn_desktop_backend_process(context: &AppContext) -> Result<Child, String> 
     // title ("Decline Dev v0.0.2_pre"). Internal to this shell — never inherited.
     if !context.product_name.is_empty() {
         command.env("CLINE_DESKTOP_PRODUCT_NAME", &context.product_name);
+    }
+    // LAN/mobile web client. The settings UI writes mobile-access.json; when
+    // it is enabled the sidecar binds to all interfaces, and the bundled web
+    // UI (webview-out, copied next to the resources by the build) is what it
+    // serves. A dev-only token override from the launching shell must not
+    // leak into the packaged channels.
+    if context.data_dir.is_some() {
+        command.env_remove("CLINE_SIDECAR_MOBILE_TOKEN");
+    }
+    if mobile_access_enabled(context.data_dir.as_deref()) {
+        command.env("CLINE_SIDECAR_HOST", "0.0.0.0");
+    }
+    let mobile_web_dir = context.resource_dir.join("webview-out");
+    if mobile_web_dir.is_dir() {
+        command.env("CLINE_SIDECAR_WEB_DIR", &mobile_web_dir);
     }
     command
         .stdin(Stdio::null())
@@ -1917,6 +1957,33 @@ mod tests {
         assert_eq!(profile_cline_provider_stage(Some("Cline")), None);
         assert_eq!(profile_cline_provider_stage(Some("Cline Beta")), None);
         assert_eq!(profile_cline_provider_stage(None), None);
+    }
+
+    #[test]
+    fn mobile_access_flag_comes_from_the_profile_settings_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "decline-mobile-access-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let settings_dir = dir.join("data").join("settings");
+        fs::create_dir_all(&settings_dir).unwrap();
+
+        // No file, no data dir: off.
+        assert!(!mobile_access_enabled(Some(&dir)));
+        assert!(!mobile_access_enabled(None));
+
+        let file = settings_dir.join("mobile-access.json");
+        fs::write(&file, br#"{"enabled":true,"token":"t"}"#).unwrap();
+        assert!(mobile_access_enabled(Some(&dir)));
+
+        fs::write(&file, br#"{"enabled":false,"token":"t"}"#).unwrap();
+        assert!(!mobile_access_enabled(Some(&dir)));
+
+        fs::write(&file, br#"not json"#).unwrap();
+        assert!(!mobile_access_enabled(Some(&dir)));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

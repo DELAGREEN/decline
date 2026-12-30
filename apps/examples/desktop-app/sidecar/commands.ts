@@ -105,6 +105,10 @@ import {
 } from "./cline-auth";
 import { importClineData, readClineImportStatus } from "./cline-import";
 import {
+	getMobileAccessInfo,
+	updateMobileAccessSettings,
+} from "./mobile-access";
+import {
 	getCloudSessionManager,
 	resetCloudSessionManager,
 } from "./cloud-sessions";
@@ -2866,6 +2870,23 @@ export async function handleCommand(
 			);
 		}
 		return report;
+	}
+
+	// ── Mobile access (LAN web client pairing) ─────────────────────────
+	if (command === "get_mobile_access") {
+		return getMobileAccessInfo();
+	}
+	if (command === "set_mobile_access") {
+		if (!options?.connection?.data?.canApproveTools) {
+			throw new Error(
+				"changing mobile access requires a trusted desktop connection",
+			);
+		}
+		return updateMobileAccessSettings({
+			enabled:
+				typeof args?.enabled === "boolean" ? args.enabled : undefined,
+			regenerateToken: args?.regenerate_token === true,
+		});
 	}
 
 	// ── Session import from other coding tools ────────────────────────

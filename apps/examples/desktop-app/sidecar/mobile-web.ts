@@ -1,5 +1,4 @@
 import { timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 
@@ -18,8 +17,6 @@ import { extname, resolve, sep } from "node:path";
  * `CLINE_SIDECAR_MOBILE_TOKEN` are set.
  */
 
-export const MOBILE_WEB_DIR_ENV = "CLINE_SIDECAR_WEB_DIR";
-export const MOBILE_TOKEN_ENV = "CLINE_SIDECAR_MOBILE_TOKEN";
 export const MOBILE_TOKEN_QUERY_PARAM = "token";
 export const MOBILE_TOKEN_COOKIE = "decline_mobile";
 const MOBILE_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
@@ -60,18 +57,6 @@ export type MobileWebHandler = (
 	req: Request,
 	url: URL,
 ) => Promise<Response | null>;
-
-/** Reads the LAN web-app configuration from the environment; null when off. */
-export function resolveMobileWebOptions(
-	env: NodeJS.ProcessEnv = process.env,
-): Omit<MobileWebOptions, "approvalToken"> | null {
-	const webDir = env[MOBILE_WEB_DIR_ENV]?.trim();
-	const token = env[MOBILE_TOKEN_ENV]?.trim();
-	if (!webDir || !token || !existsSync(webDir)) {
-		return null;
-	}
-	return { webDir, token };
-}
 
 export function mobileTokenMatches(
 	candidate: string | undefined,

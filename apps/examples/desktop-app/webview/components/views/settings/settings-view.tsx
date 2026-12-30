@@ -78,6 +78,7 @@ import { HubPanel } from "./hub-panel";
 import { ImportContent } from "./import-view";
 import { KeybindingsContent } from "./keybindings-view";
 import { LocalModelsContent } from "./local-models-view";
+import { MobileAccessContent } from "./mobile-view";
 import { NotificationSettings } from "./notification-settings";
 import {
 	ProviderDetailContent,
@@ -750,6 +751,8 @@ export function SettingsView({
 			) : (
 				providerContent
 			)
+		) : activeNav === "Mobile" ? (
+			<MobileAccessContent />
 		) : activeNav === "About" ? (
 			<AboutContent onOpenConnectors={() => onNavigateSection("Customize")} />
 		) : activeNav === "General" ? (

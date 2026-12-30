@@ -2,11 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	createMobileWebHandler,
-	MOBILE_TOKEN_COOKIE,
-	resolveMobileWebOptions,
-} from "./mobile-web";
+import { createMobileWebHandler, MOBILE_TOKEN_COOKIE } from "./mobile-web";
 
 const TOKEN = "pairing-token";
 const APPROVAL = "approval-token";
@@ -142,34 +138,5 @@ describe("mobile web app handler", () => {
 		);
 
 		expect(response).toBeNull();
-	});
-});
-
-describe("resolveMobileWebOptions", () => {
-	it("is disabled unless both the web dir and the token are set", () => {
-		const dir = mkdtempSync(path.join(os.tmpdir(), "mobile-web-env-"));
-		try {
-			expect(resolveMobileWebOptions({})).toBeNull();
-			expect(
-				resolveMobileWebOptions({ CLINE_SIDECAR_WEB_DIR: dir }),
-			).toBeNull();
-			expect(
-				resolveMobileWebOptions({ CLINE_SIDECAR_MOBILE_TOKEN: "t" }),
-			).toBeNull();
-			expect(
-				resolveMobileWebOptions({
-					CLINE_SIDECAR_WEB_DIR: path.join(dir, "missing"),
-					CLINE_SIDECAR_MOBILE_TOKEN: "t",
-				}),
-			).toBeNull();
-			expect(
-				resolveMobileWebOptions({
-					CLINE_SIDECAR_WEB_DIR: dir,
-					CLINE_SIDECAR_MOBILE_TOKEN: "t",
-				}),
-			).toEqual({ webDir: dir, token: "t" });
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
 	});
 });

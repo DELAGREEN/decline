@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { DesktopErrorTelemetry } from "@/components/desktop-error-telemetry";
 import { LocaleSync } from "@/components/locale-sync";
 import { NativeShell } from "@/components/native-shell";
@@ -10,6 +10,14 @@ import "./globals.css";
 export const metadata: Metadata = {
 	title: "Decline",
 	description: "Build software with Decline.",
+	// Installable as a PWA when the sidecar serves the UI to a phone
+	// (Settings -> Mobile access).
+	manifest: "/manifest.webmanifest",
+	appleWebApp: {
+		capable: true,
+		title: "Decline",
+		statusBarStyle: "black-translucent",
+	},
 	icons: {
 		icon: [
 			{
@@ -27,6 +35,15 @@ export const metadata: Metadata = {
 		],
 		apple: "/icon.png",
 	},
+};
+
+export const viewport: Viewport = {
+	width: "device-width",
+	initialScale: 1,
+	// Let the app use the full screen (notches, gesture bars) when installed
+	// as a standalone PWA on a phone.
+	viewportFit: "cover",
+	themeColor: "#0b0b0f",
 };
 
 export default function RootLayout({

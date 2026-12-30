@@ -60,46 +60,62 @@ sudo dnf install './src-tauri/target/release/bundle/rpm/Decline Dev-<version>-1.
 
 Uninstalling the per-user copy: `rm -rf ~/.local/opt/decline-dev ~/.local/share/applications/decline-dev.desktop` (data stays in `~/.decline-dev`; delete it to reset).
 
-## Mobile web client (LAN) — work in progress
+## Mobile web client (LAN)
 
-The desktop sidecar can serve the built web UI (`webview/out`) to a phone or
-tablet on the same network (`sidecar/mobile-web.ts`):
+The desktop sidecar can serve the built web UI to a phone or tablet on the same
+network (`sidecar/mobile-web.ts`, `sidecar/mobile-access.ts`). The agent keeps
+running on the desktop; the phone is a control surface for it.
 
-- `CLINE_SIDECAR_WEB_DIR=<path to webview/out>` enables static serving.
-- `CLINE_SIDECAR_MOBILE_TOKEN=<pairing token>` is required: the page is only
-  served when opened as `http://<desktop>:<port>/?token=<token>`. The first
-  response sets an HttpOnly cookie (`decline_mobile`) for the asset requests
-  and injects `window.__SIDECAR_WS_ENDPOINT__` (with the per-instance approval
-  token) plus `window.__DECLINE_MOBILE_CLIENT__ = true` into `index.html`.
+**Settings -> Mobile access** (section `Mobile` in `sections.ts`) toggles the
+feature. The banner there shows the pairing link(s), a copy button and a “New
+pairing token” button. Settings are persisted in
+`<data dir>/settings/mobile-access.json` (`{ enabled, token }`); the Tauri shell
+reads the same file at launch (`mobile_access_enabled` in `main.rs`): when
+enabled it sets `CLINE_SIDECAR_HOST=0.0.0.0`, and it always points
+`CLINE_SIDECAR_WEB_DIR` at the bundled `webview-out` copy of the web UI.
+Enabling therefore needs one app restart to start listening on the LAN
+(loopback keeps working through `adb reverse` without a restart).
+
+How serving works:
+
+- The page is only served when opened as `http://<desktop>:<port>/?token=<token>`
+  (401 “Pair this device” otherwise). The first response sets an HttpOnly cookie
+  (`decline_mobile`) for the asset requests and injects
+  `window.__SIDECAR_WS_ENDPOINT__` (with the per-instance approval token) and
+  `window.__DECLINE_MOBILE_CLIENT__ = true` into `index.html`.
 - Requests from the served page are trusted as same-origin (`Origin` host ==
   request host) so tool approvals work; any other origin is still rejected and
   the WebSocket keeps requiring the approval token.
+- `get_mobile_access` / `set_mobile_access` (sidecar commands) read/update the
+  settings; changing them requires a trusted connection and works without a
+  restart (the token is read per request).
 - Pages flagged as a mobile client skip first-run onboarding and the
   “what’s new” dialog (`webview/lib/mobile-client.ts`); everything else is the
   regular desktop UI, which already collapses its sidebar into a sheet below
-  768px.
+  768px. The UI is installable as a PWA (`webview/public/manifest.webmanifest`).
 - Root containers use `dvh` units (`h-dvh`, `min-h-dvh`) so mobile browser
   chrome no longer scrolls the app header off-screen.
+
+The build copies `webview/out` to `src-tauri/webview-out` (`bun.mts`) and the
+Decline configs bundle it as a resource, so an installed app can serve the UI;
+during development the path can be passed directly.
 
 Local test with a USB phone (no Wi-Fi/TLS needed):
 
 ```bash
 cd apps/examples/desktop-app
-bun run build:web                      # produces webview/out
-CLINE_SIDECAR_PORT=3131 \
-CLINE_SIDECAR_WEB_DIR=$PWD/webview/out \
-CLINE_SIDECAR_MOBILE_TOKEN=dev-token \
-CLINE_DIR=<profile> CLINE_HUB_PORT=<hub port> \
-CLINE_DESKTOP_CLI_PATH=$PWD/src-tauri/bin/decline-cli-x86_64-unknown-linux-gnu \
-bun run sidecar/index.ts
+bun run build:web && cp -r webview/out src-tauri/webview-out
+CLINE_SIDECAR_PORT=3131 CLINE_SIDECAR_WEB_DIR=$PWD/src-tauri/webview-out CLINE_DIR=<profile> CLINE_HUB_PORT=<hub port> CLINE_DESKTOP_CLI_PATH=$PWD/src-tauri/bin/decline-cli-x86_64-unknown-linux-gnu bun run sidecar/index.ts      # enable the feature via Settings -> Mobile access
 
-adb reverse tcp:3131 tcp:3131
-# open http://127.0.0.1:3131/?token=dev-token in the phone browser
+adb reverse tcp:3131 tcp:3131 # then open the pairing link in the phone browser
 ```
 
-Not built yet: settings toggle/QR pairing in the desktop UI, persistent pairing
-tokens, `CLINE_SIDECAR_HOST=0.0.0.0` for direct LAN access, shipping
-`webview/out` next to the packaged app.
+`CLINE_SIDECAR_MOBILE_TOKEN=<token>` still enables serving directly without a
+settings file (dev/test override; the packaged channels strip it).
+
+Not built yet: QR code for the pairing link, push notifications for finished
+turns/approvals, hiding desktop-only controls (terminal, file picker) on small
+screens, a dedicated “back to sessions” affordance in the chat header.
 
 ## Building (Fedora, x86_64)
 

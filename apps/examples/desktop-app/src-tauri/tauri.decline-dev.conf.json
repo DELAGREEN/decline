@@ -25,6 +25,14 @@
 		"externalBin": [
 			"bin/decline-dev-cli"
 		],
+		"resources": [
+			"icons/app/*.png",
+			"icons/app/macos/*.png",
+			"bin/remote-helpers/*",
+			"bin/desktop-backend/**/*",
+			"bin/THIRD_PARTY_NOTICES.txt",
+			"webview-out/**/*"
+		],
 		"linux": {
 			"deb": {
 				"files": {

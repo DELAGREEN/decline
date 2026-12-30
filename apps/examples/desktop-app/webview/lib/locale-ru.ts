@@ -931,6 +931,29 @@ export const RU_STRINGS: Record<string, string> = {
 		"Войдите через Cline или добавьте API-ключ — это займёт меньше минуты.",
 	"Add an API key or connect a local model — it takes under a minute.":
 		"Добавьте API-ключ или подключите локальную модель — это займёт меньше минуты.",
+
+	// ── Mobile access (LAN web client) ────────────────────────────────
+	Mobile: "Мобильный доступ",
+	"Mobile access": "Мобильный доступ",
+	"Open Decline from a phone or tablet on the same network. The agent keeps working on this computer.":
+		"Откройте Decline с телефона или планшета в той же сети. Агент продолжает работать на этом компьютере.",
+	"Allow paired devices on the local network":
+		"Разрешить сопряжённым устройствам в локальной сети",
+	"Only devices that open the pairing link below can connect.":
+		"Подключиться смогут только устройства, открывшие ссылку сопряжения ниже.",
+	"Pairing link": "Ссылка сопряжения",
+	"Copy link": "Скопировать ссылку",
+	recommended: "рекомендуется",
+	"No pairing token yet.": "Токена сопряжения пока нет.",
+	"New pairing token": "Новый токен сопряжения",
+	"Paired devices will have to open the new link.":
+		"Сопряжённым устройствам придётся открыть новую ссылку.",
+	"Decline is not reachable from other devices yet. Restart Decline to expose it on the local network.":
+		"Decline пока недоступен с других устройств. Перезапустите Decline, чтобы открыть доступ в локальной сети.",
+	"The web interface bundle is missing on this install, so the page cannot be served yet.":
+		"В этой установке отсутствует сборка веб-интерфейса, поэтому страницу пока нельзя отдать.",
+	"Anyone who opens a pairing link can control Decline (including running tools) while the app is running. Enable this only on networks you trust.":
+		"Любой, кто откроет ссылку сопряжения, сможет управлять Decline (включая запуск инструментов), пока приложение запущено. Включайте это только в доверенных сетях.",
 };
 
 /**

@@ -12,11 +12,8 @@ import {
 } from "./context";
 import { fetchMarketplaceCatalog } from "./marketplace";
 import { cancelMcpOAuthAuthorizationsForOwner } from "./mcp-oauth";
-import {
-	createMobileWebHandler,
-	type MobileWebOptions,
-	resolveMobileWebOptions,
-} from "./mobile-web";
+import { resolveMobileWebConfig } from "./mobile-access";
+import { createMobileWebHandler, type MobileWebOptions } from "./mobile-web";
 import { cancelProviderOAuthLoginsForOwner } from "./oauth-login";
 import {
 	BunRuntime,
@@ -246,16 +243,6 @@ export function createFetchHandler(
 	approvalToken = "",
 	mobileWeb?: Omit<MobileWebOptions, "approvalToken"> | null,
 ) {
-	// `undefined` means "use the environment" (CLINE_SIDECAR_WEB_DIR +
-	// CLINE_SIDECAR_MOBILE_TOKEN); `null` explicitly disables LAN serving.
-	const mobileWebConfig =
-		mobileWeb === undefined ? resolveMobileWebOptions() : mobileWeb;
-	const mobileWebHandler = mobileWebConfig
-		? createMobileWebHandler({
-				...mobileWebConfig,
-				approvalToken,
-			})
-		: null;
 	return async (req: Request, server: SidecarServer) => {
 		const url = new URL(req.url);
 
@@ -397,9 +384,17 @@ export function createFetchHandler(
 		}
 
 		// LAN/mobile web UI: serves the built webview to a paired device.
-		if (mobileWebHandler) {
-			const handled = await mobileWebHandler(req, url);
-			if (handled) return handled;
+		// `mobileWeb` (when given) overrides the persisted settings/env lookup;
+		// `null` disables LAN serving entirely.
+		if (mobileWeb !== null) {
+			const config = mobileWeb ?? resolveMobileWebConfig();
+			if (config) {
+				const handled = await createMobileWebHandler({
+					...config,
+					approvalToken,
+				})(req, url);
+				if (handled) return handled;
+			}
 		}
 
 		return new Response("Not found", { status: 404 });

@@ -4,6 +4,7 @@ import {
 	parseTimestamp,
 	type SessionThread,
 } from "@/hooks/use-session-history";
+import { getTimeFormat, timeFormatIntlOptions } from "@/lib/time-format";
 import { normalizeWorkspacePath } from "@/lib/workspace-paths";
 
 // One page of sidebar rows. Large enough to fill the sidebar on a tall
@@ -169,11 +170,13 @@ export function scheduleRunLabel(thread: SessionThread): string {
 	if (thread.scheduleRunNumber) return `Run ${thread.scheduleRunNumber}`;
 	const started = parseTimestamp(thread.startedAt);
 	if (Number.isFinite(started)) {
+		const clock = timeFormatIntlOptions(getTimeFormat());
 		return new Date(started).toLocaleString(undefined, {
 			month: "short",
 			day: "numeric",
-			hour: "numeric",
+			hour: clock.hour,
 			minute: "2-digit",
+			...(clock.hourCycle ? { hourCycle: clock.hourCycle } : {}),
 		});
 	}
 	return "Run";

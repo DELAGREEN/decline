@@ -3,6 +3,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	SESSION_ENVIRONMENT_FILTER_STORAGE_KEY,
+	writeSessionEnvironmentFilterToWindow,
+} from "../lib/session-environment-filter";
 import { sessionKey } from "../lib/session-identity";
 import {
 	sessionActivityTimestamp,
@@ -35,6 +39,7 @@ vi.mock("@/lib/desktop-client", () => ({
 type SessionHistoryHook = ReturnType<typeof useSessionHistory>;
 type PendingList = {
 	limit: number;
+	environmentId?: string;
 	resolve: (rows: unknown[]) => void;
 	reject: (error: Error) => void;
 };
@@ -88,10 +93,18 @@ beforeEach(() => {
 	subscribeMock.mockClear();
 	subscribers.clear();
 	invokeMock.mockImplementation(
-		async (command: string, args?: { limit?: number }) => {
+		async (
+			command: string,
+			args?: { limit?: number; environmentId?: string },
+		) => {
 			if (command === "list_discovered_sessions") {
 				return await new Promise<unknown[]>((resolve, reject) => {
-					pendingLists.push({ limit: args?.limit ?? 0, resolve, reject });
+					pendingLists.push({
+						limit: args?.limit ?? 0,
+						environmentId: args?.environmentId,
+						resolve,
+						reject,
+					});
 				});
 			}
 			return [];
@@ -1272,5 +1285,47 @@ describe("useSessionHistory background hydration", () => {
 			.map(([, args]) => args?.sessionId);
 		expect(hydratedSessionIds).toContain("local-session");
 		expect(hydratedSessionIds).not.toContain("ses-cloud");
+	});
+});
+
+describe("useSessionHistory environment filter", () => {
+	afterEach(() => {
+		window.localStorage.clear();
+	});
+
+	it("lists the chosen environment's sessions and remembers the choice", async () => {
+		await act(async () => root.render(<HookHarness />));
+		await flush();
+		// The default scope spans every connected runtime.
+		expect(pendingLists[0]?.environmentId).toBeUndefined();
+		await act(async () => pendingLists[0].resolve([sessionRow("local-1")]));
+
+		await act(async () => {
+			current.setEnvironmentFilter("env-remote");
+		});
+		await flush();
+
+		expect(pendingLists[1]?.environmentId).toBe("env-remote");
+		expect(current.environmentFilter).toBe("env-remote");
+		expect(
+			window.localStorage.getItem(SESSION_ENVIRONMENT_FILTER_STORAGE_KEY),
+		).toBe("env-remote");
+		await act(async () =>
+			pendingLists[1].resolve([
+				{ ...sessionRow("remote-1"), environmentId: "env-remote" },
+			]),
+		);
+		expect(current.sessions.map((row) => row.sessionId)).toEqual(["remote-1"]);
+	});
+
+	it("restores the stored environment scope on mount", async () => {
+		writeSessionEnvironmentFilterToWindow("env-remote");
+
+		await act(async () => root.render(<HookHarness />));
+		await flush();
+
+		expect(pendingLists[0]?.environmentId).toBe("env-remote");
+		expect(current.environmentFilter).toBe("env-remote");
+		await act(async () => pendingLists[0].resolve([]));
 	});
 });

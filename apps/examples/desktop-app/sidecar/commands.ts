@@ -218,6 +218,7 @@ import {
 import type {
 	ChatSessionCommandRequest,
 	JsonRecord,
+	SessionRuntimeBinding,
 	SidecarContext,
 	SidecarWebSocketClient,
 } from "./types";
@@ -795,12 +796,32 @@ function isSidebarSessionWithPrompt(session: JsonRecord): boolean {
 async function listSessionsFromSidecarManager(
 	ctx: SidecarContext,
 	limit: number,
+	environmentId?: string,
 ): Promise<unknown> {
 	const max = Math.max(1, Math.floor(limit));
 	const byId = new Map<string, JsonRecord>();
 	const store = new SqliteSessionStore();
+	const requestedEnvironmentId = environmentId?.trim() || undefined;
+	// The sidebar's environment filter asks for one runtime only. Without a
+	// filter the list spans every connected runtime, and a session reachable
+	// through several of them (e.g. an SSH host whose data dir is this
+	// machine's own ~/.decline) is listed once — the local copy wins.
+	const dedupeAcrossEnvironments = requestedEnvironmentId === undefined;
+	const bindings = new Map<string, SessionRuntimeBinding>();
+	if (requestedEnvironmentId) {
+		const binding = ctx.runtimeBindings.get(requestedEnvironmentId);
+		if (binding) bindings.set(requestedEnvironmentId, binding);
+	} else {
+		for (const [id, binding] of ctx.runtimeBindings) {
+			bindings.set(id, binding);
+		}
+	}
+	const recordKey = (sessionId: string, environment: string) =>
+		dedupeAcrossEnvironments
+			? sessionId
+			: JSON.stringify([environment, sessionId]);
 
-	for (const binding of ctx.runtimeBindings.values()) {
+	for (const binding of bindings.values()) {
 		try {
 			const sessions = await binding.sessionManager.list(max, {
 				hydrate: false,
@@ -832,7 +853,19 @@ async function listSessionsFromSidecarManager(
 					merged.prompt = derivePromptFromMessages(messages ?? []);
 				}
 				if (!isSidebarSessionWithPrompt(merged)) continue;
-				byId.set(JSON.stringify([binding.environmentId, sessionId]), {
+				const key = recordKey(sessionId, binding.environmentId);
+				const existing = byId.get(key);
+				// One row per session across environments: the local copy wins
+				// over a remote one (an SSH host can reach this same data dir),
+				// otherwise the first environment listed keeps the row.
+				if (
+					existing &&
+					(existing.environmentId === LOCAL_ENVIRONMENT_ID ||
+						binding.kind !== "local")
+				) {
+					continue;
+				}
+				byId.set(key, {
 					...merged,
 					environmentId: binding.environmentId,
 					remoteEnvironment:
@@ -850,7 +883,10 @@ async function listSessionsFromSidecarManager(
 		}
 	}
 
-	if (byId.size === 0) {
+	if (
+		byId.size === 0 &&
+		(!requestedEnvironmentId || requestedEnvironmentId === LOCAL_ENVIRONMENT_ID)
+	) {
 		for (const session of store.list(max)) {
 			session.prompt =
 				session.prompt?.trim() ||
@@ -860,7 +896,7 @@ async function listSessionsFromSidecarManager(
 			if (!isSidebarSessionWithPrompt(session as unknown as JsonRecord)) {
 				continue;
 			}
-			byId.set(JSON.stringify([LOCAL_ENVIRONMENT_ID, session.sessionId]), {
+			byId.set(recordKey(session.sessionId, LOCAL_ENVIRONMENT_ID), {
 				...(session as unknown as JsonRecord),
 				environmentId: LOCAL_ENVIRONMENT_ID,
 			});
@@ -868,13 +904,26 @@ async function listSessionsFromSidecarManager(
 	}
 
 	for (const scoped of getEnvironmentContexts(ctx)) {
+		if (
+			requestedEnvironmentId &&
+			scoped.activeEnvironmentId !== requestedEnvironmentId
+		) {
+			continue;
+		}
 		for (const [sessionId, session] of scoped.liveSessions.entries()) {
 			if (session.config.executionTarget === "cloud") continue;
 			const prompt =
 				session.prompt?.trim() || derivePromptFromMessages(session.messages);
 			if (!prompt) continue;
-			const key = JSON.stringify([scoped.activeEnvironmentId, sessionId]);
+			const key = recordKey(sessionId, scoped.activeEnvironmentId);
 			const existing = byId.get(key);
+			if (
+				existing &&
+				existing.environmentId === LOCAL_ENVIRONMENT_ID &&
+				scoped.activeEnvironmentId !== LOCAL_ENVIRONMENT_ID
+			) {
+				continue;
+			}
 			byId.set(key, {
 				...(existing ?? {}),
 				sessionId,
@@ -2706,15 +2755,26 @@ export async function handleCommand(
 		return await listSessionsFromSidecarManager(
 			ctx,
 			typeof args?.limit === "number" ? args.limit : 300,
+			typeof args?.environmentId === "string"
+				? args.environmentId.trim() || undefined
+				: undefined,
 		);
 	}
 	if (command === "list_discovered_sessions") {
 		const limit = typeof args?.limit === "number" ? args.limit : 300;
+		// The sidebar's environment filter passes the one runtime to list.
+		const environmentId =
+			typeof args?.environmentId === "string"
+				? args.environmentId.trim() || undefined
+				: undefined;
 		const local = (await listSessionsFromSidecarManager(
 			ctx,
 			limit,
+			environmentId,
 		)) as JsonRecord[];
-		if (!isCloudAgentsEnabled()) return local;
+		// A single-environment view is a runtime-scoped list: cloud sessions
+		// (and other runtimes) do not belong to it.
+		if (!isCloudAgentsEnabled() || environmentId) return local;
 		const cloud = await getCloudSessionManager(ctx)
 			.listForDiscovery({ timeoutMs: CLOUD_DISCOVERY_BUDGET_MS })
 			.catch((error) => {

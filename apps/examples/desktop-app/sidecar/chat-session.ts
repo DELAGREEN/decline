@@ -1126,6 +1126,22 @@ async function handleStart(
 	});
 	const sessionId = startResult.sessionId;
 	startedSessionId = sessionId;
+	// A start that resumes an existing session with its messages is a read-only
+	// resume inside the runtime: the stored provider/model stay those the
+	// session was created with even when this run uses another provider — the
+	// webview restarts a hydrated session on its first send with whatever the
+	// composer shows. Refresh the connection the session now runs with so the
+	// history list (and the next launch's hydration) reports the picked
+	// provider instead of reopening the session on the old one.
+	const startedConnection = buildSessionConnectionUpdate(config);
+	if (
+		(startedConnection.providerId &&
+			startedConnection.providerId !== startResult.manifest.provider) ||
+		(startedConnection.modelId &&
+			startedConnection.modelId !== startResult.manifest.model)
+	) {
+		await manager.updateSessionConnection(sessionId, startedConnection);
+	}
 	const workspaceRoot = startResult.manifest.workspace_root;
 	const cwd = startResult.manifest.cwd;
 	ctx.logger?.log("Desktop chat session started", { sessionId });

@@ -83,6 +83,10 @@ import {
 } from "@/lib/provider-model-catalog";
 import { preserveRoutineCron } from "@/lib/routine-schedule-cron";
 import { routineScheduleTimezone } from "@/lib/routine-schedule-timezone";
+import {
+	formatDateTime as formatClockDateTime,
+	formatClockTime,
+} from "@/lib/time-format";
 import { cn } from "@/lib/utils";
 import {
 	CommandBadge,
@@ -215,7 +219,7 @@ function formatDateTime(value?: DateTimeValue | null): string {
 			return "-";
 		}
 		const parsed = new Date(value);
-		return Number.isNaN(parsed.getTime()) ? "-" : parsed.toLocaleString();
+		return Number.isNaN(parsed.getTime()) ? "-" : formatClockDateTime(parsed);
 	}
 	const trimmed = value.trim();
 	if (trimmed.length === 0) {
@@ -225,7 +229,7 @@ function formatDateTime(value?: DateTimeValue | null): string {
 	if (Number.isNaN(parsed.getTime())) {
 		return trimmed;
 	}
-	return parsed.toLocaleString();
+	return formatClockDateTime(parsed);
 }
 
 function formatScheduleModel(schedule: RoutineSchedule): string {
@@ -325,7 +329,7 @@ function formatScheduleTime(hour: string, minute: string): string {
 		0,
 		0,
 	);
-	return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+	return formatClockTime(date);
 }
 
 function formatLocalDateInput(date: Date): string {

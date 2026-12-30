@@ -121,6 +121,11 @@ import {
 } from "@/lib/app-channel";
 import { desktopClient } from "@/lib/desktop-client";
 import { formatAccelerator, useKeybindings } from "@/lib/keybindings";
+import type { RemoteEnvironmentProfile } from "@/lib/remote-environments";
+import {
+	ALL_SESSION_ENVIRONMENTS,
+	buildSessionEnvironmentOptions,
+} from "@/lib/session-environment-filter";
 import {
 	createFolderId,
 	nextFolderName,
@@ -416,6 +421,7 @@ export function AgentSidebar({
 	view,
 	activeSessionId,
 	sessionHistory,
+	environmentProfiles,
 }: {
 	canNavigateBack?: boolean;
 	canNavigateForward?: boolean;
@@ -432,6 +438,8 @@ export function AgentSidebar({
 	view: AppView;
 	activeSessionId?: string | null;
 	sessionHistory: UseSessionHistoryResult;
+	/** SSH profiles offered by the history's environment filter. */
+	environmentProfiles?: RemoteEnvironmentProfile[];
 }) {
 	const keybindings = useKeybindings();
 	const searchKey = keybindings["command-bar"].key;
@@ -460,11 +468,23 @@ export function AgentSidebar({
 		openThread: openHistoryThread,
 		pendingAction,
 		renameThread,
+		environmentFilter,
+		sessions,
+		setEnvironmentFilter,
 		setThreadFolder,
 		setThreadPinned,
 		threads,
 		unreadSessionIds,
 	} = sessionHistory;
+	const activeEnvironmentFilter = environmentFilter ?? ALL_SESSION_ENVIRONMENTS;
+	const environmentOptions = useMemo(
+		() =>
+			buildSessionEnvironmentOptions(environmentProfiles ?? [], sessions ?? []),
+		[environmentProfiles, sessions],
+	);
+	const activeEnvironmentLabel = environmentOptions.find(
+		(option) => option.id === activeEnvironmentFilter,
+	)?.label;
 	const activeThread = activeSessionId ?? "";
 	const [filter, setFilter] = useState<FilterOption>("All");
 	const [sourceFilter, setSourceFilter] = useState(ALL_SESSION_SOURCES);
@@ -900,6 +920,11 @@ export function AgentSidebar({
 			<DropdownMenuTrigger asChild>
 				<Button
 					aria-label="Filter sessions"
+					title={
+						activeEnvironmentLabel
+							? `Filter sessions — ${activeEnvironmentLabel}`
+							: "Filter sessions"
+					}
 					className="m-0! inline-flex size-8 items-center justify-center rounded-md p-0! text-muted-foreground hover:bg-surface-hover hover:text-sidebar-foreground"
 					variant="ghost"
 					size="icon"
@@ -907,7 +932,7 @@ export function AgentSidebar({
 					<Filter className="size-3 stroke-2" />
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="w-36">
+			<DropdownMenuContent align="end" className="w-44">
 				<DropdownMenuLabel>Status</DropdownMenuLabel>
 				<DropdownMenuRadioGroup
 					onValueChange={(value) => {
@@ -924,6 +949,30 @@ export function AgentSidebar({
 						</DropdownMenuRadioItem>
 					))}
 				</DropdownMenuRadioGroup>
+				{environmentOptions.length > 1 ? (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuLabel>Environment</DropdownMenuLabel>
+						<DropdownMenuRadioGroup
+							onValueChange={(value) => {
+								setEnvironmentFilter?.(value);
+								setShowMoreCount(INITIAL_VISIBLE_THREAD_COUNT);
+								setScheduledVisibleCount(INITIAL_VISIBLE_THREAD_COUNT);
+								setProjectVisibleCounts({});
+							}}
+							value={activeEnvironmentFilter}
+						>
+							<DropdownMenuRadioItem value={ALL_SESSION_ENVIRONMENTS}>
+								All environments
+							</DropdownMenuRadioItem>
+							{environmentOptions.map((option) => (
+								<DropdownMenuRadioItem key={option.id} value={option.id}>
+									{option.label}
+								</DropdownMenuRadioItem>
+							))}
+						</DropdownMenuRadioGroup>
+					</>
+				) : null}
 				{sourceOptions.length > 0 ? (
 					<>
 						<DropdownMenuSeparator />

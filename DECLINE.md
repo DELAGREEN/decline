@@ -77,8 +77,15 @@ pairing token” button. Settings are persisted in
 reads the same file at launch (`mobile_access_enabled` in `main.rs`): when
 enabled it sets `CLINE_SIDECAR_HOST=0.0.0.0`, and it always points
 `CLINE_SIDECAR_WEB_DIR` at the bundled `webview-out` copy of the web UI.
-Enabling therefore needs one app restart to start listening on the LAN
-(loopback keeps working through `adb reverse` without a restart).
+
+Toggling the switch rebinds the sidecar listener **live** (`setLanExposed` on
+the `startServer` handle): enabling binds `0.0.0.0`, disabling goes back to
+loopback, on the same port, so the pairing link and the QR code appear right
+away without restarting the app. The old listener is stopped with
+`stop(false)` so established WebSocket connections (the desktop webview) stay
+open; the runtime state is mirrored into `isLanExposed()` (an explicit host
+argument stays a pure check) so `get_mobile_access` reports the live bind. If
+the rebind fails the settings are rolled back and the command errors out.
 
 How serving works:
 

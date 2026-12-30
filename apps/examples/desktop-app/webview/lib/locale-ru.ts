@@ -951,8 +951,8 @@ export const RU_STRINGS: Record<string, string> = {
 	"Pairing QR code": "QR-код для сопряжения",
 	"Scan this code with the phone camera.":
 		"Отсканируйте этот код камерой телефона.",
-	"The QR code appears after the restart, once the link works from a phone.":
-		"QR-код появится после перезапуска, когда ссылка заработает с телефона.",
+	"The QR code appears once the link works from a phone.":
+		"QR-код появится, как только ссылка заработает с телефона.",
 	"Copy link": "Скопировать ссылку",
 	recommended: "рекомендуется",
 	"No pairing token yet.": "Токена сопряжения пока нет.",
@@ -960,8 +960,8 @@ export const RU_STRINGS: Record<string, string> = {
 	"Back to sessions": "К сессиям",
 	"Paired devices will have to open the new link.":
 		"Сопряжённым устройствам придётся открыть новую ссылку.",
-	"Decline is not reachable from other devices yet. Restart Decline to expose it on the local network.":
-		"Decline пока недоступен с других устройств. Перезапустите Decline, чтобы открыть доступ в локальной сети.",
+	"The LAN listener is not active yet. Restart Decline to expose it on the local network.":
+		"Слушатель локальной сети пока не активен. Перезапустите Decline, чтобы открыть доступ в локальной сети.",
 	"The web interface bundle is missing on this install, so the page cannot be served yet.":
 		"В этой установке отсутствует сборка веб-интерфейса, поэтому страницу пока нельзя отдать.",
 	"Anyone who opens a pairing link can control Decline (including running tools) while the app is running. Enable this only on networks you trust.":

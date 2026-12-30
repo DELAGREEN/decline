@@ -9,6 +9,7 @@ import {
 	mobileAccessSettingsPath,
 	readMobileAccessSettings,
 	resolveMobileWebConfig,
+	setRuntimeLanExposed,
 	updateMobileAccessSettings,
 	writeMobileAccessSettings,
 } from "./mobile-access";
@@ -79,6 +80,25 @@ describe("mobile access settings", () => {
 		expect(isLanExposed("localhost")).toBe(false);
 		expect(isLanExposed("0.0.0.0")).toBe(true);
 		expect(isLanExposed("192.168.1.5")).toBe(true);
+	});
+
+	it("reports the runtime rebind state to the settings API", () => {
+		// The listener is rebound live when the toggle changes, so the reported
+		// state follows the rebind rather than the launch-time host.
+		try {
+			setRuntimeLanExposed(true);
+			expect(isLanExposed()).toBe(true);
+			expect(getMobileAccessInfo().lanExposed).toBe(true);
+			// An explicit host stays a pure check.
+			expect(isLanExposed("127.0.0.1")).toBe(false);
+
+			setRuntimeLanExposed(false);
+			expect(isLanExposed()).toBe(false);
+			expect(getMobileAccessInfo().lanExposed).toBe(false);
+		} finally {
+			setRuntimeLanExposed(null);
+		}
+		expect(isLanExposed()).toBe(false);
 	});
 
 	it("resolves the web config from settings when the web dir is present", () => {

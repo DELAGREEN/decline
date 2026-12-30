@@ -105,10 +105,6 @@ import {
 } from "./cline-auth";
 import { importClineData, readClineImportStatus } from "./cline-import";
 import {
-	getMobileAccessInfo,
-	updateMobileAccessSettings,
-} from "./mobile-access";
-import {
 	getCloudSessionManager,
 	resetCloudSessionManager,
 } from "./cloud-sessions";
@@ -165,11 +161,16 @@ import {
 	uninstallLocalPrimitive,
 	uninstallMarketplaceEntryForDesktopCommand,
 } from "./marketplace";
-
 import {
 	cancelMcpOAuthAuthorization,
 	runMcpOAuthAuthorization,
 } from "./mcp-oauth";
+import {
+	getMobileAccessInfo,
+	readMobileAccessSettings,
+	updateMobileAccessSettings,
+	writeMobileAccessSettings,
+} from "./mobile-access";
 import {
 	cancelProviderOAuthLogin,
 	runCancellableProviderOAuthLogin,
@@ -2942,11 +2943,26 @@ export async function handleCommand(
 				"changing mobile access requires a trusted desktop connection",
 			);
 		}
-		return updateMobileAccessSettings({
-			enabled:
-				typeof args?.enabled === "boolean" ? args.enabled : undefined,
+		const previous = readMobileAccessSettings();
+		const info = updateMobileAccessSettings({
+			enabled: typeof args?.enabled === "boolean" ? args.enabled : undefined,
 			regenerateToken: args?.regenerate_token === true,
 		});
+		// Bind/unbind the LAN listener right away so the pairing link and the QR
+		// code show up without restarting the app.
+		if (ctx.setSidecarLanExposed) {
+			const rebound = await ctx.setSidecarLanExposed(info.enabled);
+			if (!rebound) {
+				writeMobileAccessSettings({
+					enabled: previous.enabled,
+					token: previous.token,
+				});
+				throw new Error(
+					"Could not open the LAN listener; the previous mobile access setting was restored.",
+				);
+			}
+		}
+		return getMobileAccessInfo();
 	}
 
 	// ── Session import from other coding tools ────────────────────────

@@ -86,7 +86,9 @@ describe("MobileAccessContent", () => {
 			"http://192.168.1.5:3126/?token=tok",
 		);
 		expect(container.textContent).toContain("http://127.0.0.1:3126/?token=tok");
-		// A LAN-bound install also renders the link as a scannable QR code.
+		// The sidecar rebinds the LAN listener live, so the QR code shows up
+		// right after the toggle — no restart notice.
+		expect(container.textContent).not.toContain("Restart Decline to expose");
 		const qr = container.querySelector('[role="img"][aria-label]');
 		expect(qr?.innerHTML).toContain("<svg");
 	});
@@ -98,14 +100,14 @@ describe("MobileAccessContent", () => {
 		await render();
 
 		expect(container.textContent).toContain(
-			"Restart Decline to expose it on the local network",
+			"The LAN listener is not active yet. Restart Decline to expose it on the local network.",
 		);
 		expect(container.textContent).toContain("http://127.0.0.1:3126/?token=tok");
-		// A loopback link cannot be scanned by a phone, so the QR waits for the
-		// restart instead of encoding an unreachable address.
+		// A loopback link cannot be scanned by a phone, so the QR is held back
+		// instead of encoding an unreachable address.
 		expect(container.querySelector('[role="img"][aria-label]')).toBeNull();
 		expect(container.textContent).toContain(
-			"The QR code appears after the restart",
+			"The QR code appears once the link works from a phone",
 		);
 	});
 

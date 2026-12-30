@@ -12,7 +12,11 @@ import {
 } from "./context";
 import { fetchMarketplaceCatalog } from "./marketplace";
 import { cancelMcpOAuthAuthorizationsForOwner } from "./mcp-oauth";
-import { isLanExposed, resolveMobileWebConfig } from "./mobile-access";
+import {
+	isLanExposed,
+	resolveMobileWebConfig,
+	setRuntimeLanExposed,
+} from "./mobile-access";
 import { createMobileWebHandler, type MobileWebOptions } from "./mobile-web";
 import { cancelProviderOAuthLoginsForOwner } from "./oauth-login";
 import {
@@ -205,30 +209,68 @@ function captureDesktopError(
 // Bun HTTP + WebSocket server
 // ---------------------------------------------------------------------------
 
+type SidecarHttpServer = SidecarServer & {
+	stop?: (closeActiveConnections?: boolean) => void;
+};
+
+export type SidecarServerHandle = {
+	port: number;
+	approvalToken: string;
+	/** True when the listener accepts non-loopback connections right now. */
+	isLanExposed: () => boolean;
+	/**
+	 * Rebinds the listener between loopback and the LAN without restarting the
+	 * sidecar (Settings -> Mobile access). Established WebSocket connections
+	 * stay open, so the desktop webview keeps its transport. Returns false when
+	 * the new bind cannot be established; the previous binding is restored and
+	 * the settings API keeps reporting the old state.
+	 */
+	setLanExposed: (exposed: boolean) => Promise<boolean>;
+};
+
 export function startServer(
 	ctx: SidecarContext,
 	preferredPort: number = SIDECAR_PORT,
 	onShutdown?: (reason?: string) => Promise<void>,
 	approvalToken = process.env.CLINE_SIDECAR_APPROVAL_TOKEN?.trim() ||
 		randomUUID(),
-): { port: number; approvalToken: string } {
+): SidecarServerHandle {
 	if (!BunRuntime) {
 		throw new Error("sidecar must be run with Bun");
 	}
 
-	let server: SidecarServer | undefined;
+	const wsHandler = createWebSocketHandler(ctx);
+	const bind = (
+		hostname: string,
+		port: number,
+		lanExposed: boolean,
+	): SidecarHttpServer =>
+		BunRuntime.serve({
+			hostname,
+			port,
+			// `undefined` mobileWeb keeps the persisted settings/env lookup; the
+			// handler itself is rebuilt on every bind so its `lanExposed` flag
+			// matches the listener actually accepting connections.
+			fetch: createFetchHandler(
+				ctx,
+				onShutdown,
+				approvalToken,
+				undefined,
+				lanExposed,
+			),
+			websocket: wsHandler,
+		}) as SidecarHttpServer;
+
+	let server: SidecarHttpServer | undefined;
 	let lastError: unknown;
+	let boundHost = SIDECAR_HOST;
+	let boundLanExposed = isLanExposed();
 
 	// Try the preferred port first, then fall back to OS-assigned port (0).
 	const candidates = [preferredPort, 0];
 	for (const candidate of candidates) {
 		try {
-			server = BunRuntime.serve({
-				hostname: SIDECAR_HOST,
-				port: candidate,
-				fetch: createFetchHandler(ctx, onShutdown, approvalToken),
-				websocket: createWebSocketHandler(ctx),
-			}) as SidecarServer;
+			server = bind(boundHost, candidate, boundLanExposed);
 			break;
 		} catch (error) {
 			lastError = error;
@@ -238,8 +280,52 @@ export function startServer(
 	if (!server) {
 		throw lastError ?? new Error("Failed to start sidecar server");
 	}
+	const bound = server;
+	const port = bound.port;
 
-	return { port: server.port, approvalToken };
+	let rebinding: Promise<boolean> = Promise.resolve(true);
+	const performRebind = async (exposed: boolean): Promise<boolean> => {
+		if (exposed === boundLanExposed) return true;
+		const host = exposed ? "0.0.0.0" : "127.0.0.1";
+		const previous = server ?? bound;
+		const previousHost = boundHost;
+		const previousExposed = boundLanExposed;
+		try {
+			// Close only the listening socket: the desktop webview's open
+			// WebSocket (and any mobile page) keeps working across the rebind.
+			previous.stop?.(false);
+		} catch {
+			// The old listener may already be gone; the bind below reports it.
+		}
+		try {
+			server = bind(host, port, exposed);
+			boundHost = host;
+			boundLanExposed = exposed;
+			setRuntimeLanExposed(exposed);
+			return true;
+		} catch (error) {
+			lastError = error;
+			try {
+				server = bind(previousHost, port, previousExposed);
+			} catch {
+				// Nothing else to try: keep the handle and let the caller report.
+			}
+			return false;
+		}
+	};
+
+	return {
+		port,
+		approvalToken,
+		isLanExposed: () => boundLanExposed,
+		setLanExposed: (exposed: boolean) => {
+			rebinding = rebinding.then(
+				() => performRebind(exposed),
+				() => performRebind(exposed),
+			);
+			return rebinding;
+		},
+	};
 }
 
 export function createFetchHandler(

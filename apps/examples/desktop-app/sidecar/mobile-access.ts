@@ -86,8 +86,25 @@ export function writeMobileAccessSettings(
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
-export function isLanExposed(host: string = SIDECAR_HOST): boolean {
-	return !LOOPBACK_HOSTS.has(host.trim());
+/**
+ * Runtime bind state. `Settings -> Mobile access` toggles the LAN listener
+ * without restarting the app: the sidecar rebinds and records the result here,
+ * so the settings API reflects the live listener instead of the value the
+ * process inherited from `CLINE_SIDECAR_HOST` at launch. `null` means "use the
+ * launch-time host".
+ */
+let runtimeLanExposed: boolean | null = null;
+
+export function setRuntimeLanExposed(exposed: boolean | null): void {
+	runtimeLanExposed = exposed;
+}
+
+export function isLanExposed(host?: string): boolean {
+	// An explicit host is a pure check (tests, diagnostics); the no-arg call
+	// answers "is this running sidecar reachable from the LAN right now?".
+	if (host !== undefined) return !LOOPBACK_HOSTS.has(host.trim());
+	if (runtimeLanExposed !== null) return runtimeLanExposed;
+	return !LOOPBACK_HOSTS.has(SIDECAR_HOST.trim());
 }
 
 export function listLanAddresses(): string[] {

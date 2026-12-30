@@ -185,7 +185,14 @@ async function main(desktopCliPath?: string) {
 		void shutdown("code_sidecar_before_exit");
 	});
 
-	const { port, approvalToken } = startServer(ctx, SIDECAR_PORT, shutdown);
+	const { port, approvalToken, setLanExposed } = startServer(
+		ctx,
+		SIDECAR_PORT,
+		shutdown,
+	);
+	// Settings -> Mobile access rebinds the listener live (loopback <-> LAN),
+	// so the pairing link and QR code appear without an app restart.
+	ctx.setSidecarLanExposed = setLanExposed;
 	observability.logger.log("Desktop sidecar ready", {
 		port,
 		mode: SIDECAR_MODE,

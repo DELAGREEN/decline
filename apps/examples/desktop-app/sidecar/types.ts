@@ -179,6 +179,12 @@ export type SidecarContext = {
 	hubBuildMismatch: ManagedHubBuildMismatchEvent | null;
 	/** Local Hub setup, which runs after the transport is published. */
 	hubStartup?: HubStartup;
+	/**
+	 * Rebinds the HTTP/WebSocket listener between loopback and the LAN without
+	 * restarting the sidecar (Settings -> Mobile access). Wired up by
+	 * `index.ts` from the `startServer` handle.
+	 */
+	setSidecarLanExposed?: (exposed: boolean) => Promise<boolean>;
 };
 export type BunRuntimeApi = {
 	serve: (options: unknown) => { port: number; stop?: () => void };

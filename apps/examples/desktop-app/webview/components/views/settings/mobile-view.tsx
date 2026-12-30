@@ -209,13 +209,11 @@ export function MobileAccessContent() {
 					<div className="mt-4 rounded-lg border px-4 py-3">
 						<p className="text-sm text-foreground">
 							{t(
-								"Decline is not reachable from other devices yet. Restart Decline to expose it on the local network.",
+								"The LAN listener is not active yet. Restart Decline to expose it on the local network.",
 							)}
 						</p>
 						<p className="mt-1 text-sm text-muted-foreground">
-							{t(
-								"The QR code appears after the restart, once the link works from a phone.",
-							)}
+							{t("The QR code appears once the link works from a phone.")}
 						</p>
 						<Button
 							className="mt-3"

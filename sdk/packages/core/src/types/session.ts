@@ -106,6 +106,9 @@ export interface PersistedSessionUpdateInput {
 	status?: SessionStatus;
 	endedAt?: string | null;
 	exitCode?: number | null;
+	/** Connection the session now runs with (provider switch in the composer). */
+	provider?: string;
+	model?: string;
 	prompt?: string | null;
 	metadata?: Record<string, unknown> | null;
 	title?: string | null;

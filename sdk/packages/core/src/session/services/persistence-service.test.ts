@@ -124,6 +124,54 @@ describe("UnifiedSessionPersistenceService", () => {
 	);
 
 	sqliteIt(
+		"stores a provider switch on the session row and manifest",
+		async () => {
+			const dbDir = mkdtempSync(join(tmpdir(), "connection-update-db-"));
+			const sessionsDir = mkdtempSync(join(tmpdir(), "connection-update-"));
+			tempDirs.push(dbDir, sessionsDir);
+
+			const store = new SqliteSessionStore({ sessionsDir: dbDir });
+			stores.push(store);
+			const service = new CoreSessionService(store, {
+				sessionArtifactsDir: sessionsDir,
+			});
+			const sessionId = "connection-update-session";
+			const artifacts = await service.createRootSessionWithArtifacts({
+				sessionId,
+				source: SessionSource.CLI,
+				pid: process.pid,
+				interactive: true,
+				provider: "openai-compatible",
+				model: "deepseek-v4.1-flash-1214",
+				cwd: "/tmp/project",
+				workspaceRoot: "/tmp/project",
+				enableTools: true,
+				enableSpawn: false,
+				enableTeams: false,
+				prompt: "hello",
+				startedAt: "2026-01-01T00:00:00.000Z",
+			});
+
+			await expect(
+				service.updateSession({
+					sessionId,
+					provider: "plusvibeapi",
+					model: "deepseek-v4.1-flash-1214",
+				}),
+			).resolves.toMatchObject({ updated: true });
+
+			const [row] = await service.listSessions(10);
+			expect(row?.provider).toBe("plusvibeapi");
+			expect(row?.model).toBe("deepseek-v4.1-flash-1214");
+			const manifest = JSON.parse(
+				readFileSync(artifacts.manifestPath, "utf8"),
+			) as Record<string, unknown>;
+			expect(manifest.provider).toBe("plusvibeapi");
+			expect(manifest.model).toBe("deepseek-v4.1-flash-1214");
+		},
+	);
+
+	sqliteIt(
 		"lists root sessions ahead of thousands of newer child rows when rootOnly is set",
 		async () => {
 			const dbDir = mkdtempSync(join(tmpdir(), "root-only-db-"));

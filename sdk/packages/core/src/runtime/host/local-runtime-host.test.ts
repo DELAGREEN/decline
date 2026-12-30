@@ -868,6 +868,7 @@ describe("LocalRuntimeHost", () => {
 			}),
 			persistSessionMessages: vi.fn(),
 			updateSessionStatus: vi.fn().mockResolvedValue({ updated: true }),
+			updateSession: vi.fn().mockResolvedValue({ updated: true }),
 			writeSessionManifest: vi.fn(),
 			listSessions: vi.fn().mockResolvedValue([]),
 			deleteSession: vi.fn().mockResolvedValue({ deleted: true }),
@@ -931,10 +932,22 @@ describe("LocalRuntimeHost", () => {
 				title: "renamed session",
 			}),
 		);
+		// The sessions table row (what the history list reads provider/model
+		// from) follows the manifest, or a launched-again session would reopen
+		// on the provider it was created with.
+		expect(sessionService.updateSession).toHaveBeenCalledWith(
+			expect.objectContaining({
+				sessionId,
+				provider: "openai",
+				model: "codex-test",
+			}),
+		);
 
 		sessionService.writeSessionManifest.mockClear();
+		sessionService.updateSession.mockClear();
 		await manager.updateSessionConnection(sessionId, { thinking: true });
 		expect(sessionService.writeSessionManifest).not.toHaveBeenCalled();
+		expect(sessionService.updateSession).not.toHaveBeenCalled();
 	});
 
 	it("persists thinking budget token connection updates", async () => {

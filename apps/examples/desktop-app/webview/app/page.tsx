@@ -167,6 +167,7 @@ import {
 	sumChanges,
 	useSessionChanges,
 } from "@/lib/session-changes";
+import { ALL_SESSION_ENVIRONMENTS } from "@/lib/session-environment-filter";
 import {
 	getSessionMetadataTitle,
 	type SessionHistoryItem,
@@ -643,7 +644,8 @@ function App() {
 	);
 
 	useEffect(() => {
-		if (view !== "chat") return;
+		// Profiles feed the chat's environment selector and the sidebar's
+		// history filter, so they load in every view (not only the chat).
 		let revision = 0;
 		const refresh = () => {
 			const requestRevision = ++revision;
@@ -671,7 +673,7 @@ function App() {
 			++revision;
 			unsubscribe();
 		};
-	}, [view]);
+	}, []);
 
 	useEffect(
 		() => () => {
@@ -1050,6 +1052,27 @@ function App() {
 		onOpenSession: handleOpenSession,
 		onUpdateSessionMetadata: handleUpdateSessionMetadata,
 	});
+	// The history filter is a runtime scope, and only Local plus the one
+	// connected SSH environment have sessions to list. When that host is
+	// disconnected, a scope pointing at it would leave the sidebar empty —
+	// fall back to Local.
+	const historyEnvironmentFilter = sessionHistory.environmentFilter;
+	const setHistoryEnvironmentFilter = sessionHistory.setEnvironmentFilter;
+	useEffect(() => {
+		if (
+			!historyEnvironmentFilter ||
+			historyEnvironmentFilter === ALL_SESSION_ENVIRONMENTS ||
+			historyEnvironmentFilter === LOCAL_WORKSPACE_ENVIRONMENT_ID ||
+			historyEnvironmentFilter === activeRemoteEnvironment?.id
+		) {
+			return;
+		}
+		setHistoryEnvironmentFilter(LOCAL_WORKSPACE_ENVIRONMENT_ID);
+	}, [
+		activeRemoteEnvironment?.id,
+		historyEnvironmentFilter,
+		setHistoryEnvironmentFilter,
+	]);
 	const sessionHistoryRef = useRef(sessionHistory.sessions);
 	useEffect(() => {
 		sessionHistoryRef.current = sessionHistory.sessions;
@@ -1299,6 +1322,7 @@ function App() {
 								setView={handleViewChange}
 								settingsSection={settingsSection}
 								view={view}
+								environmentProfiles={remoteEnvironmentProfiles}
 								canNavigateBack={navigation.back.length > 0}
 								canNavigateForward={navigation.forward.length > 0}
 							/>

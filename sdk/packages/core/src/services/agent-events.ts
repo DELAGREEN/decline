@@ -318,6 +318,24 @@ export function handleAgentEvent(
 		);
 	}
 
+	// Flush the prompt as soon as a turn starts: writes otherwise wait for the
+	// first assistant message or iteration boundary, so a crash during the
+	// first model call would drop the prompt (and the previous turn's last
+	// state) from the transcript.
+	if (event.type === "iteration_start" && isPrimaryAgentEvent) {
+		const messages = liveSession?.agent.getMessages() ?? [];
+		const lastRole = (
+			messages[messages.length - 1] as { role?: string } | undefined
+		)?.role;
+		if (lastRole === "user") {
+			ctx.persistMessages(
+				sessionId,
+				messages,
+				liveSession?.config.systemPrompt,
+			);
+		}
+	}
+
 	emit({
 		type: "agent_event",
 		payload: {

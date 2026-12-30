@@ -1,12 +1,6 @@
-import {
-	appendFileSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	writeFileSync,
-} from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type * as LlmsProviders from "@cline/llms";
 import type { BasicLogger } from "@cline/shared";
 import { ensureHookLogDir } from "@cline/shared/storage";
@@ -31,7 +25,7 @@ import {
 	SessionManifestSchema,
 } from "../models/session-manifest";
 import type { SessionRow } from "../models/session-row";
-import { writeFileAtomic } from "./atomic-file";
+import { writeFileAtomic, writeFileAtomicSync } from "./atomic-file";
 
 function isNotFoundError(error: unknown): boolean {
 	return (
@@ -110,11 +104,9 @@ export class SessionManifestStore {
 	}
 
 	writeSessionManifest(manifestPath: string, manifest: SessionManifest): void {
-		mkdirSync(dirname(manifestPath), { recursive: true });
-		writeFileSync(
+		writeFileAtomicSync(
 			manifestPath,
 			`${JSON.stringify(SessionManifestSchema.parse(manifest), null, 2)}\n`,
-			"utf8",
 		);
 	}
 
@@ -234,8 +226,10 @@ export class SessionManifestStore {
 			systemPrompt,
 		});
 		const contents = `${JSON.stringify(payload, null, 2)}\n`;
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, contents, "utf8");
+		// Atomic + fsynced: a crash during a plain rewrite truncated the file
+		// and took the whole conversation with it (the reader treats broken
+		// JSON as an empty transcript, so the next save overwrote the rest).
+		writeFileAtomicSync(path, contents);
 		if (!this.messagesArtifactUploader) {
 			return;
 		}

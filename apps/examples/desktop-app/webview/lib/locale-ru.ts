@@ -559,6 +559,12 @@ export const RU_STRINGS: Record<string, string> = {
 		"Язык интерфейса. При смене окно перезагружается.",
 	English: "English",
 	Русский: "Русский",
+	"Time format": "Формат времени",
+	"Clock format for timestamps in the chat and schedules.":
+		"Формат часов для времени в чате и расписаниях.",
+	System: "Системный",
+	"12-hour": "12-часовой",
+	"24-hour": "24-часовой",
 	"No Cline data found at {sourceDir}": "Данные Cline не найдены: {sourceDir}",
 	"Found Cline data at {sourceDir}": "Найдены данные Cline: {sourceDir}",
 	"Last imported {when} UTC from {sourceDir}":

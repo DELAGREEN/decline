@@ -29,6 +29,11 @@ import {
 	useKnownComposerTokens,
 } from "@/lib/composer-tokens";
 import { needsAnotherProvider } from "@/lib/run-error";
+import {
+	formatClockTime,
+	formatDateTime,
+	useTimeFormat,
+} from "@/lib/time-format";
 import { cn } from "@/lib/utils";
 import { MemoizedMarkdown } from "../../../ui/markdown";
 import { formatChatMessageContent } from "../message-content";
@@ -198,6 +203,7 @@ export const MessageBubble = memo(function MessageBubble({
 }) {
 	const isUser = message.role === "user";
 	const isError = message.role === "error";
+	const timeFormat = useTimeFormat();
 	const checkpoint = message.meta?.checkpoint;
 	// Runtime steering notes (completion nudges in scheduled/automation runs,
 	// team-obligation reminders) are user-role messages the machinery sends to
@@ -253,16 +259,13 @@ export const MessageBubble = memo(function MessageBubble({
 	const messageDate = new Date(message.createdAt);
 	const hasValidMessageDate = !Number.isNaN(messageDate.getTime());
 	const messageTime = hasValidMessageDate
-		? messageDate.toLocaleTimeString(undefined, {
-				hour: "numeric",
-				minute: "2-digit",
-			})
+		? formatClockTime(messageDate, timeFormat)
 		: null;
 	const messageTimestamp = messageTime ? (
 		<time
 			className="shrink-0 whitespace-nowrap text-xs leading-none text-muted-foreground/70"
 			dateTime={messageDate.toISOString()}
-			title={messageDate.toLocaleString()}
+			title={formatDateTime(messageDate, timeFormat)}
 		>
 			{messageTime}
 		</time>

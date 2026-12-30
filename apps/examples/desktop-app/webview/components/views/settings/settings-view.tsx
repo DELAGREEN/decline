@@ -62,6 +62,12 @@ import {
 	setStoredHubAccent,
 	setStoredHubTheme,
 } from "@/lib/theme";
+import {
+	setTimeFormat,
+	TIME_FORMAT_OPTIONS,
+	type TimeFormatPreference,
+	useTimeFormat,
+} from "@/lib/time-format";
 import { cn } from "@/lib/utils";
 import {
 	MarketplaceExplorerView,
@@ -832,6 +838,48 @@ function LanguageRow() {
 	);
 }
 
+/**
+ * Clock format for message timestamps, schedule runs and tooltips. Unlike the
+ * language switch this applies live (subscribers of the preference re-render).
+ */
+const TIME_FORMAT_LABELS: Record<TimeFormatPreference, string> = {
+	system: "System",
+	"12h": "12-hour",
+	"24h": "24-hour",
+};
+
+function TimeFormatRow() {
+	const format = useTimeFormat();
+	return (
+		<div className="flex py-4 items-center justify-between gap-5 border-b max-[720px]:flex-col max-[720px]:items-stretch max-[720px]:py-4">
+			<div className="flex flex-col gap-1">
+				<p className="text-base font-semibold text-foreground">
+					{t("Time format")}
+				</p>
+				<p className="text-sm text-muted-foreground">
+					{t("Clock format for timestamps in the chat and schedules.")}
+				</p>
+			</div>
+			<div className="flex shrink-0 items-center gap-2">
+				{TIME_FORMAT_OPTIONS.map((option) => (
+					<Button
+						key={option}
+						aria-pressed={format === option}
+						onClick={() => {
+							if (format !== option) setTimeFormat(option);
+						}}
+						size="sm"
+						type="button"
+						variant={format === option ? "default" : "outline"}
+					>
+						{t(TIME_FORMAT_LABELS[option])}
+					</Button>
+				))}
+			</div>
+		</div>
+	);
+}
+
 function GeneralSettingsContent() {
 	const [theme, setTheme] = useState<HubTheme>(() => {
 		if (typeof window === "undefined") return "light";
@@ -986,6 +1034,7 @@ function GeneralSettingsContent() {
 			<section className="max-w-344">
 				<NotificationSettings />
 				<LanguageRow />
+				<TimeFormatRow />
 				<div className="flex py-4 items-center justify-between gap-5 border-b max-[720px]:flex-col max-[720px]:items-stretch max-[720px]:py-4">
 					<div className="flex flex-col gap-1">
 						<p className="text-base font-semibold text-foreground">Dark mode</p>

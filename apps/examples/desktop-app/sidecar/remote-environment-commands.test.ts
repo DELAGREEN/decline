@@ -861,12 +861,29 @@ describe("remote environment command routing", () => {
 			"list_discovered_sessions",
 			{},
 		)) as Array<{ sessionId: string; environmentId: string }>;
+		// The unfiltered list shows one row per session: the first environment
+		// that reported it keeps it…
 		expect(
 			sessions
 				.filter((session) => session.sessionId === "same-id")
-				.map((session) => session.environmentId)
-				.sort(),
-		).toEqual([profile.id, secondProfile.id]);
+				.map((session) => session.environmentId),
+		).toEqual([profile.id]);
+		// …while the environment filter still lists each runtime's own row.
+		for (const environmentId of [profile.id, secondProfile.id]) {
+			const scoped = (await handleCommand(ctx, "list_discovered_sessions", {
+				environmentId,
+			})) as Array<{ sessionId: string; environmentId: string }>;
+			expect(
+				scoped
+					.filter((session) => session.sessionId === "same-id")
+					.map((session) => session.environmentId),
+			).toEqual([environmentId]);
+		}
+		await expect(
+			handleCommand(ctx, "list_discovered_sessions", {
+				environmentId: "missing-environment",
+			}),
+		).resolves.toEqual([]);
 		await expect(findSessionRuntimeBinding(ctx, "same-id")).rejects.toThrow(
 			"environmentId is required",
 		);
@@ -890,6 +907,56 @@ describe("remote environment command routing", () => {
 			index: 1,
 			chunk: "second host",
 		});
+	});
+
+	it("lists a session reachable locally and through an SSH host once, keeping the local copy", async () => {
+		const { handleCommand } = await import("./commands");
+		const { createSidecarContext } = await import("./context");
+		const ctx = createSidecarContext("/local/project");
+		const record = {
+			id: "shared-id",
+			sessionId: "shared-id",
+			prompt: "Shared session",
+			status: "idle",
+			createdAt: "2026-09-14T00:00:00Z",
+		};
+		const sessionManager = {
+			list: vi.fn(async () => [record]),
+			get: vi.fn(async () => record),
+			readMessages: vi.fn(async () => []),
+		} as unknown as SessionRuntimeBinding["sessionManager"];
+		ctx.runtimeBindings.set("local", {
+			...createExistingRemoteBinding("local"),
+			kind: "local",
+			sessionManager,
+		});
+		ctx.runtimeBindings.set(profile.id, {
+			...createExistingRemoteBinding(profile.id),
+			sessionManager,
+		});
+
+		// An SSH host that reaches this machine's own data dir (e.g. the
+		// localhost profile) reports the same sessions; the merged list keeps
+		// the local copy only…
+		const sessions = (await handleCommand(
+			ctx,
+			"list_discovered_sessions",
+			{},
+		)) as Array<{ sessionId: string; environmentId: string }>;
+		expect(
+			sessions
+				.filter((session) => session.sessionId === "shared-id")
+				.map((session) => session.environmentId),
+		).toEqual(["local"]);
+		// …while the SSH environment filter lists it under that environment.
+		const remote = (await handleCommand(ctx, "list_discovered_sessions", {
+			environmentId: profile.id,
+		})) as Array<{ sessionId: string; environmentId: string }>;
+		expect(
+			remote
+				.filter((session) => session.sessionId === "shared-id")
+				.map((session) => session.environmentId),
+		).toEqual([profile.id]);
 	});
 
 	it("routes session reads, title updates, and deletes to the requested environment", async () => {

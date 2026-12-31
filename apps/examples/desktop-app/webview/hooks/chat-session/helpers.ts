@@ -354,38 +354,32 @@ function mapHistoryStatusToChatStatus(
 
 export function inferHydratedChatStatus(
 	fallback: SessionHistoryStatus,
-	messages: ChatMessage[],
+	_messages: ChatMessage[],
 ): ChatSessionStatus {
+	// A "running" record is the shared truth: the hub keeps it current while a
+	// run is in flight, whichever client started it, and dead hosts are
+	// reconciled to "failed" by pid liveness. Transcript shape must not
+	// downgrade it — a mid-run snapshot commonly ends on assistant narration,
+	// and reading that as "completed" hid the working indicator and the Stop
+	// button from every client that had not started the turn (a session opened
+	// on the desktop while a paired phone was driving it, or a browser that
+	// was reloaded mid-run, could not be stopped at all).
+	if (fallback === "running") {
+		return "running";
+	}
 	if (fallback === "failed") {
 		return "failed";
 	}
 	if (fallback === "cancelled") {
 		return "cancelled";
 	}
-	const meaningfulMessages = messages.filter((message) => {
-		if (message.role !== "user" && message.role !== "assistant") {
-			return false;
-		}
-		return message.content.trim().length > 0;
-	});
-	if (meaningfulMessages.length === 0) {
-		return mapHistoryStatusToChatStatus(fallback);
-	}
-	if (fallback === "running") {
-		const lastMeaningful = meaningfulMessages[meaningfulMessages.length - 1];
-		if (lastMeaningful?.role === "assistant") {
-			return "completed";
-		}
-	}
 	return mapHistoryStatusToChatStatus(fallback);
 }
 
 /**
- * The session record's status mapped verbatim — no transcript inference. For
- * callers observing a session whose record is actively maintained by the
- * executing host (the stale-stream poll), the record is the authority;
- * inferHydratedChatStatus's stale-record heuristic would misread a mid-run
- * snapshot that happens to end on assistant narration as a finished session.
+ * The session record's status mapped verbatim — no transcript inference. The
+ * record is maintained by the executing host (whichever client drives it), so
+ * it is the authority for the stale-stream poll and for hydration alike.
  */
 export function mapSessionRecordStatus(
 	status: SessionHistoryStatus,

@@ -7962,4 +7962,145 @@ describe("cloud snapshot replay", () => {
 		});
 		expect(users.map((m) => m.id)).toEqual(["canonical-first", secondId]);
 	});
+
+	describe("runs started by another client", () => {
+		it("keeps a hydrated running session busy so any client can stop it", async () => {
+			const sessionId = "session-foreign-run";
+			const actions: Array<string | undefined> = [];
+			invokeMock.mockImplementation(
+				async (command: string, args?: Record<string, unknown>) => {
+					if (command === "get_process_context") {
+						return {
+							cwd: "/workspace/cline",
+							workspaceRoot: "/workspace/cline",
+						};
+					}
+					if (command === "read_session_messages") {
+						return [
+							{
+								id: "history-user",
+								sessionId,
+								role: "user",
+								content: "run the build",
+								createdAt: 1,
+							},
+							{
+								id: "history-narration",
+								sessionId,
+								role: "assistant",
+								content: "Starting the build now.",
+								createdAt: 2,
+							},
+						];
+					}
+					if (command === "get_discovered_session") {
+						return { sessionId, status: "running" };
+					}
+					if (command === "chat_session_command") {
+						const request = args?.request as { action?: string } | undefined;
+						actions.push(request?.action);
+						if (request?.action === "attach") {
+							return {
+								sessionId,
+								status: "running",
+								provider: "cline",
+								model: "test-model",
+								cwd: "/workspace/cline",
+								workspaceRoot: "/workspace/cline",
+							};
+						}
+						return { sessionId, ok: true };
+					}
+					return [];
+				},
+			);
+
+			await act(async () => {
+				await current.hydrateSession({
+					sessionId,
+					status: "running",
+					provider: "cline",
+					model: "test-model",
+					cwd: "/workspace/cline",
+					workspaceRoot: "/workspace/cline",
+					startedAt: "2026-08-12T00:00:00.000Z",
+				});
+			});
+
+			// The snapshot ends on assistant narration, but the record says a
+			// host is mid-run (the turn was started on another client): the
+			// composer has to stay busy so Stop is available here as well.
+			expect(current.status).toBe("running");
+
+			await act(async () => {
+				await current.abort();
+			});
+			expect(actions).toContain("abort");
+		});
+
+		it("applies a running status event to a hydrated, idle client", async () => {
+			const sessionId = "session-foreign-start";
+			invokeMock.mockImplementation(
+				async (command: string, args?: Record<string, unknown>) => {
+					if (command === "get_process_context") {
+						return {
+							cwd: "/workspace/cline",
+							workspaceRoot: "/workspace/cline",
+						};
+					}
+					if (command === "read_session_messages") {
+						return [
+							{
+								id: "history-user",
+								sessionId,
+								role: "user",
+								content: "earlier turn",
+								createdAt: 1,
+							},
+							{
+								id: "history-answer",
+								sessionId,
+								role: "assistant",
+								content: "done",
+								createdAt: 2,
+							},
+						];
+					}
+					if (command === "chat_session_command") {
+						const request = args?.request as { action?: string } | undefined;
+						if (request?.action === "attach") {
+							return {
+								sessionId,
+								status: "completed",
+								provider: "cline",
+								model: "test-model",
+								cwd: "/workspace/cline",
+								workspaceRoot: "/workspace/cline",
+							};
+						}
+						return { promptsInQueue: [] };
+					}
+					return [];
+				},
+			);
+
+			await act(async () => {
+				await current.hydrateSession({
+					sessionId,
+					status: "completed",
+					provider: "cline",
+					model: "test-model",
+					cwd: "/workspace/cline",
+					workspaceRoot: "/workspace/cline",
+					startedAt: "2026-08-12T00:00:00.000Z",
+				});
+			});
+			expect(current.status).toBe("completed");
+
+			await act(async () => {
+				handlerFor("chat_session_status")({ sessionId, status: "running" });
+			});
+			expect(current.status).toBe("running");
+		});
+	});
 });

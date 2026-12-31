@@ -267,11 +267,12 @@ describe("resolveCredentialFailureAction", () => {
 });
 
 describe("inferHydratedChatStatus", () => {
-	it("treats an assistant-answered running record as completed", () => {
-		// The stale-record heuristic: a "running" record whose transcript
-		// ends on an assistant answer is read as a session that died without
-		// a status flip. (The stale-stream poll deliberately bypasses this
-		// via mapSessionRecordStatus — see use-chat-session.)
+	it("keeps a running record running even when the snapshot ends on assistant narration", () => {
+		// The record is the shared truth: a run started by another client
+		// keeps it at "running", and a mid-run snapshot commonly ends on
+		// assistant narration. Downgrading it to "completed" hid the working
+		// indicator and the Stop button from every client that had not
+		// started the turn.
 		expect(
 			inferHydratedChatStatus("running", [
 				{
@@ -289,7 +290,7 @@ describe("inferHydratedChatStatus", () => {
 					createdAt: 2,
 				},
 			]),
-		).toBe("completed");
+		).toBe("running");
 	});
 });
 

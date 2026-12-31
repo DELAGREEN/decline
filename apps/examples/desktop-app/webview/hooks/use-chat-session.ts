@@ -129,6 +129,14 @@ const BUSY_STATUSES = new Set<ChatSessionStatus>([
 const STALE_STREAM_QUIET_MS = 5_000;
 const STALE_STREAM_POLL_INTERVAL_MS = 3_000;
 
+// A hub-projected `chat_session_status: running` can trail the stream's
+// `chat_done` by a moment. Within this window after a locally driven turn
+// settled such a "running" is stale and must not reopen the turn; outside it
+// (and after hydration, which never ran a local turn) a "running" belongs to
+// a turn started elsewhere — another client, a schedule — and has to drive
+// the composer so the Stop button is available from every client.
+const STALE_RUNNING_AFTER_SETTLE_MS = 5_000;
+
 type PendingToolOutput = {
 	text: string;
 	truncated: boolean;
@@ -718,6 +726,12 @@ export function useChatSession(environmentId: string) {
 	// trail chat_done; when no new turn has started since the turn settled
 	// (epoch unchanged), such a "running" must not reopen the turn.
 	const turnSettledEpochRef = useRef(-1);
+	// When the last locally driven turn settled (0 = none yet / fresh
+	// hydration). Scopes the stale-"running" guard above to the short window
+	// where a trailing projection is possible; without it every hydrated
+	// session — epoch 0, settled 0 — would also drop the "running" of a turn
+	// another client just started.
+	const localTurnSettledAtRef = useRef(0);
 	// Runtime status changes supersede local status captured by an abort.
 	const authoritativeStatusRevisionRef = useRef(0);
 	// Snapshot used to keep a late send response from overwriting a newer status.
@@ -1166,6 +1180,7 @@ export function useChatSession(environmentId: string) {
 					setPromptsInQueue(items);
 					if (items.length === 0) {
 						turnSettledEpochRef.current = turnEpochRef.current;
+						localTurnSettledAtRef.current = Date.now();
 						authoritativeStatusRevisionRef.current += 1;
 						setStatus((current) =>
 							current === "running" || current === "stopping"
@@ -2192,6 +2207,7 @@ export function useChatSession(environmentId: string) {
 					verifyQueueStillBusy(listeningSessionId);
 				} else {
 					turnSettledEpochRef.current = turnEpochRef.current;
+					localTurnSettledAtRef.current = Date.now();
 					authoritativeStatusRevisionRef.current += 1;
 					finalizeSettledTurn(listeningSessionId);
 				}
@@ -2346,14 +2362,18 @@ export function useChatSession(environmentId: string) {
 				}
 				// Status events are projected asynchronously from the hub's
 				// session record and can deliver a stale "running" after the
-				// stream's chat_done already settled the turn. A genuinely new
-				// turn always bumps the epoch (chat_queued_prompt_start) or
-				// goes through the local submit paths, so while the epoch still
-				// equals the settled epoch a "running" here can only be stale.
+				// stream's chat_done already settled the turn. That trailing
+				// projection only happens right after a local settle; later on
+				// a "running" is a turn another client (a paired phone/browser,
+				// a schedule) started — the record is the shared truth, so the
+				// composer must follow it and offer Stop from this window too.
+				const settledRecently =
+					turnEpochRef.current === turnSettledEpochRef.current &&
+					Date.now() - localTurnSettledAtRef.current <
+						STALE_RUNNING_AFTER_SETTLE_MS;
 				if (
 					nextStatus === "running" &&
-					(abortedRef.current ||
-						turnEpochRef.current === turnSettledEpochRef.current)
+					(abortedRef.current || settledRecently)
 				) {
 					return;
 				}
@@ -2407,6 +2427,7 @@ export function useChatSession(environmentId: string) {
 				}
 				clearLiveToolRefs();
 				turnSettledEpochRef.current = turnEpochRef.current;
+				localTurnSettledAtRef.current = Date.now();
 				const endReason = record.reason?.trim() || "idle";
 				if (endReason === "error" || endReason === "failed") {
 					appendTurnFailureMessage(targetSessionId, "");
@@ -3190,6 +3211,7 @@ export function useChatSession(environmentId: string) {
 				) {
 					abortedReconcileEpoch = turnEpochRef.current;
 					turnSettledEpochRef.current = turnEpochRef.current;
+					localTurnSettledAtRef.current = Date.now();
 					setStatus("cancelled");
 				}
 				return true;
@@ -3213,6 +3235,7 @@ export function useChatSession(environmentId: string) {
 						turnEpochRef.current === turnEpochAtDispatch
 					) {
 						turnSettledEpochRef.current = turnEpochRef.current;
+						localTurnSettledAtRef.current = Date.now();
 						setStatus(status);
 					}
 					return true;
@@ -3617,6 +3640,7 @@ export function useChatSession(environmentId: string) {
 					);
 					if (!newerTurnOwnsStatus) {
 						turnSettledEpochRef.current = turnEpochRef.current;
+						localTurnSettledAtRef.current = Date.now();
 						setStatus("failed");
 					}
 					// A run that fails mid-turn always carries `messages` (the
@@ -3643,6 +3667,7 @@ export function useChatSession(environmentId: string) {
 					}
 					if (!newerTurnOwnsStatus) {
 						turnSettledEpochRef.current = turnEpochRef.current;
+						localTurnSettledAtRef.current = Date.now();
 						setStatus("cancelled");
 					}
 				} else if (newerTurnOwnsStatus) {
@@ -3651,6 +3676,7 @@ export function useChatSession(environmentId: string) {
 					setStatus("running");
 				} else {
 					turnSettledEpochRef.current = turnEpochRef.current;
+					localTurnSettledAtRef.current = Date.now();
 					setStatus("completed");
 				}
 				void refreshSessionDiffSummary(activeSessionId);
@@ -4032,8 +4058,11 @@ export function useChatSession(environmentId: string) {
 			setActivityLabel(null);
 			// A freshly hydrated session has no local turn in flight; without
 			// this the mount defaults (epoch 0, settled -1) read as an open
-			// turn and keep the stale-stream fallback inert forever.
+			// turn and keep the stale-stream fallback inert forever. The
+			// settle timestamp stays cleared: a hydrated "running" belongs to
+			// a host/another client, not a trailing local projection.
 			turnSettledEpochRef.current = turnEpochRef.current;
+			localTurnSettledAtRef.current = 0;
 			setHydratedHistorySessionId(session.sessionId);
 			setPendingToolApprovals([]);
 			setPendingAskQuestions([]);

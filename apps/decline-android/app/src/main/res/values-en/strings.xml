@@ -23,4 +23,5 @@
     <string name="notification_channel">Decline</string>
     <string name="notification_channel_description">Task completions, approval requests and agent questions</string>
     <string name="notification_channel_silent">Decline (silent)</string>
+    <string name="pairing_invalid">The pairing link is no longer valid. Copy a new one from Decline: Settings → Mobile access.</string>
 </resources>

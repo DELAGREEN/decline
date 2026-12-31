@@ -23,4 +23,5 @@
     <string name="notification_channel">Decline</string>
     <string name="notification_channel_description">Завершение задач, запросы подтверждения и вопросы агента</string>
     <string name="notification_channel_silent">Decline (без звука)</string>
+    <string name="pairing_invalid">Ссылка сопряжения больше не действует. Скопируйте новую в Decline: Настройки → Мобильный доступ.</string>
 </resources>

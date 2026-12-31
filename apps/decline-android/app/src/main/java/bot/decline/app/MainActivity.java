@@ -22,6 +22,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -325,6 +326,21 @@ public class MainActivity extends Activity {
                 WebView view, WebResourceRequest request, WebResourceError error) {
             if (request.isForMainFrame()) {
                 Toast.makeText(MainActivity.this, R.string.load_error, Toast.LENGTH_SHORT).show();
+            }
+        }
+
+        @Override
+        public void onReceivedHttpError(
+                WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+            // The desktop sidecar answers 401 with a static "Pair this device"
+            // page when the pairing token is gone (regenerated on the desktop,
+            // or the page was opened without one). That page has no app UI, so
+            // fall back to the pairing screen instead of a dead end.
+            if (request.isForMainFrame()
+                    && errorResponse != null
+                    && errorResponse.getStatusCode() == 401) {
+                Toast.makeText(MainActivity.this, R.string.pairing_invalid, Toast.LENGTH_LONG).show();
+                showConnect(currentUrl);
             }
         }
 

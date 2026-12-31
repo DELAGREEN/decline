@@ -11,6 +11,8 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.Menu;
@@ -234,7 +236,7 @@ public class MainActivity extends Activity {
     }
 
     private void connect(String raw) {
-        String url = normalizeUrl(raw);
+        final String url = normalizeUrl(raw);
         Uri uri = Uri.parse(url);
         if (uri.getHost() == null) {
             Toast.makeText(this, R.string.connect_invalid, Toast.LENGTH_SHORT).show();
@@ -248,7 +250,34 @@ public class MainActivity extends Activity {
                 .apply();
         ensureWebView();
         setContentView(webView);
-        webView.loadUrl(url);
+        clearWebViewCookies(() -> {
+            if (webView != null) {
+                webView.loadUrl(url);
+            }
+        });
+    }
+
+    /**
+     * A pairing link served by the HTTPS listener stores {@code decline_mobile}
+     * as a Secure cookie; Chromium then refuses the plain-HTTP listener's
+     * Set-Cookie for the same name ("leave secure cookies alone") and every
+     * asset request answers 401, so the app never boots. The pairing link
+     * carries the token itself, so drop the jar first: the page sets a fresh
+     * cookie for the listener it is actually served from.
+     */
+    private void clearWebViewCookies(Runnable onCleared) {
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        final boolean[] cleared = {false};
+        final Runnable once = () -> {
+            if (cleared[0]) return;
+            cleared[0] = true;
+            cookies.flush();
+            onCleared.run();
+        };
+        cookies.removeAllCookies(removed -> once.run());
+        // A WebView that never answers the callback must not leave the app blank.
+        new Handler(Looper.getMainLooper()).postDelayed(once, 1000);
     }
 
     private String normalizeUrl(String raw) {

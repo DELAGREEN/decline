@@ -2,6 +2,7 @@ package bot.decline.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -10,6 +11,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.view.Gravity;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -48,7 +50,7 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
     public static final String EXTRA_RESULT = "qr_result";
     private static final int REQUEST_CAMERA = 2002;
 
-    private SurfaceView surfaceView;
+    private PreviewSurfaceView previewView;
     private Camera camera;
     private int previewWidth;
     private int previewHeight;
@@ -64,8 +66,19 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         FrameLayout root = new FrameLayout(this);
-        surfaceView = new SurfaceView(this);
-        root.addView(surfaceView, new FrameLayout.LayoutParams(
+        root.setBackgroundColor(Color.BLACK);
+
+        // The preview keeps the camera's aspect ratio (4:3 preferred): a
+        // SurfaceView must be sized to it or the camera stretches the image
+        // to the view bounds and the viewfinder looks warped.
+        previewView = new PreviewSurfaceView(this);
+        FrameLayout.LayoutParams previewParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        previewParams.gravity = Gravity.CENTER;
+        root.addView(previewView, previewParams);
+
+        ReticleView reticle = new ReticleView(this);
+        root.addView(reticle, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         TextView hint = new TextView(this);
@@ -90,7 +103,7 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         root.addView(cancel, cancelParams);
 
         setContentView(root);
-        surfaceView.getHolder().addCallback(this);
+        previewView.getHolder().addCallback(this);
 
         Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
         hints.put(DecodeHintType.POSSIBLE_FORMATS,
@@ -123,7 +136,7 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
             finishWithCancel();
             return;
         }
-        SurfaceHolder holder = surfaceView.getHolder();
+        SurfaceHolder holder = previewView.getHolder();
         if (holder != null) {
             startCamera(holder);
         }
@@ -192,6 +205,60 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         return count > 0 ? 0 : -1;
     }
 
+    /**
+     * Picks the preview size: a 4:3 one (largest under 1440 px wide) so the
+     * viewfinder keeps a natural shape on a tall phone screen; falls back to
+     * the largest under 1280x960, then to the first supported size.
+     */
+    private static Camera.Size pickPreviewSize(List<Camera.Size> sizes) {
+        if (sizes == null || sizes.isEmpty()) return null;
+        Camera.Size fourThree = null;
+        Camera.Size fallback = null;
+        for (Camera.Size size : sizes) {
+            if (size.width > 1440) continue;
+            float ratio = (float) size.width / (float) size.height;
+            boolean isFourThree = Math.abs(ratio - 4f / 3f) < 0.03f;
+            if (isFourThree) {
+                if (fourThree == null || size.width * size.height > fourThree.width * fourThree.height) {
+                    fourThree = size;
+                }
+            } else if (size.width <= 1280 && size.height <= 960) {
+                if (fallback == null || size.width * size.height > fallback.width * fallback.height) {
+                    fallback = size;
+                }
+            }
+        }
+        if (fourThree != null) return fourThree;
+        if (fallback != null) return fallback;
+        return sizes.get(0);
+    }
+
+    /** Clockwise preview rotation for the current display rotation. */
+    private int displayOrientationFor(int cameraId) {
+        Camera.CameraInfo info = new Camera.CameraInfo();
+        Camera.getCameraInfo(cameraId, info);
+        int degrees = 0;
+        switch (getWindowManager().getDefaultDisplay().getRotation()) {
+            case Surface.ROTATION_90:
+                degrees = 90;
+                break;
+            case Surface.ROTATION_180:
+                degrees = 180;
+                break;
+            case Surface.ROTATION_270:
+                degrees = 270;
+                break;
+            default:
+                degrees = 0;
+                break;
+        }
+        if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) {
+            int orientation = (info.orientation + degrees) % 360;
+            return (360 - orientation) % 360;
+        }
+        return (info.orientation - degrees + 360) % 360;
+    }
+
     private void startCamera(SurfaceHolder holder) {
         if (camera != null) return;
         int cameraId = findBackCamera();
@@ -203,20 +270,7 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         try {
             camera = Camera.open(cameraId);
             Camera.Parameters params = camera.getParameters();
-            List<Camera.Size> sizes = params.getSupportedPreviewSizes();
-            Camera.Size best = null;
-            if (sizes != null) {
-                for (Camera.Size size : sizes) {
-                    // Large enough to resolve a QR code, small enough to decode
-                    // quickly on a phone.
-                    if (size.width <= 1280 && size.height <= 960) {
-                        if (best == null || size.width * size.height > best.width * best.height) {
-                            best = size;
-                        }
-                    }
-                }
-                if (best == null) best = sizes.get(0);
-            }
+            Camera.Size best = pickPreviewSize(params.getSupportedPreviewSizes());
             if (best != null) {
                 previewWidth = best.width;
                 previewHeight = best.height;
@@ -233,10 +287,14 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
             }
             params.setPreviewFormat(android.graphics.ImageFormat.NV21);
             camera.setParameters(params);
-            // Portrait window: rotate the preview; decoding reads the raw frames
-            // and QR detection is rotation independent.
-            camera.setDisplayOrientation(90);
-            camera.setPreviewDisplay(holder);
+            // Portrait window: rotate the preview to match the screen; decoding
+            // reads the raw frames and QR detection is rotation independent.
+            int displayOrientation = displayOrientationFor(cameraId);
+            camera.setDisplayOrientation(displayOrientation);
+            // Tell the SurfaceView the aspect ratio to keep so the image is
+            // not stretched to the screen shape.
+            previewView.setPreviewGeometry(previewWidth, previewHeight, displayOrientation);
+            camera.setPreviewDisplay(previewView.getHolder());
             int bufferSize = previewWidth * previewHeight
                     * android.graphics.ImageFormat.getBitsPerPixel(android.graphics.ImageFormat.NV21) / 8;
             camera.addCallbackBuffer(new byte[bufferSize]);
@@ -299,5 +357,43 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
                 });
             }
         });
+    }
+
+    /**
+     * SurfaceView that keeps the camera preview's aspect ratio (after display
+     * rotation) and is centred by the parent. A plain match-parent SurfaceView
+     * makes the camera stretch the preview to the screen shape.
+     */
+    private static final class PreviewSurfaceView extends SurfaceView {
+        private int previewWidth;
+        private int previewHeight;
+        private int displayRotation;
+
+        PreviewSurfaceView(Context context) {
+            super(context);
+        }
+
+        void setPreviewGeometry(int width, int height, int rotationDegrees) {
+            previewWidth = width;
+            previewHeight = height;
+            displayRotation = rotationDegrees;
+            requestLayout();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int maxWidth = MeasureSpec.getSize(widthMeasureSpec);
+            int maxHeight = MeasureSpec.getSize(heightMeasureSpec);
+            if (previewWidth <= 0 || previewHeight <= 0 || maxWidth <= 0 || maxHeight <= 0) {
+                setMeasuredDimension(maxWidth, maxHeight);
+                return;
+            }
+            boolean rotated = displayRotation % 180 != 0;
+            float displayWidth = rotated ? previewHeight : previewWidth;
+            float displayHeight = rotated ? previewWidth : previewHeight;
+            float scale = Math.min(maxWidth / displayWidth, maxHeight / displayHeight);
+            setMeasuredDimension(
+                    Math.round(displayWidth * scale), Math.round(displayHeight * scale));
+        }
     }
 }

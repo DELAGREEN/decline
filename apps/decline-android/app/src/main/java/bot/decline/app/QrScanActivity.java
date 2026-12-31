@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.RectF;
 import android.hardware.Camera;
 import android.os.Bundle;
 import android.os.Handler;
@@ -51,6 +52,8 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
     private static final int REQUEST_CAMERA = 2002;
 
     private PreviewSurfaceView previewView;
+    private ReticleView reticleView;
+    private int previewRotation;
     private Camera camera;
     private int previewWidth;
     private int previewHeight;
@@ -77,8 +80,8 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         previewParams.gravity = Gravity.CENTER;
         root.addView(previewView, previewParams);
 
-        ReticleView reticle = new ReticleView(this);
-        root.addView(reticle, new FrameLayout.LayoutParams(
+        reticleView = new ReticleView(this);
+        root.addView(reticleView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         TextView hint = new TextView(this);
@@ -290,6 +293,7 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
             // Portrait window: rotate the preview to match the screen; decoding
             // reads the raw frames and QR detection is rotation independent.
             int displayOrientation = displayOrientationFor(cameraId);
+            previewRotation = displayOrientation;
             camera.setDisplayOrientation(displayOrientation);
             // Tell the SurfaceView the aspect ratio to keep so the image is
             // not stretched to the screen shape.
@@ -334,11 +338,18 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
         }
         final int width = previewWidth;
         final int height = previewHeight;
+        final int[] crop = sensorCropRect();
         decodeHandler.post(() -> {
             String text = null;
             try {
+                // Decode only what is inside the reticle (falls back to the
+                // whole frame while the layout is not measured yet).
+                int left = crop != null ? crop[0] : 0;
+                int top = crop != null ? crop[1] : 0;
+                int regionWidth = crop != null ? crop[2] : width;
+                int regionHeight = crop != null ? crop[3] : height;
                 PlanarYUVLuminanceSource luminance = new PlanarYUVLuminanceSource(
-                        data, width, height, 0, 0, width, height, false);
+                        data, width, height, left, top, regionWidth, regionHeight, false);
                 Result result = reader.decodeWithState(
                         new BinaryBitmap(new HybridBinarizer(luminance)));
                 text = result != null ? result.getText() : null;
@@ -357,6 +368,90 @@ public class QrScanActivity extends Activity implements SurfaceHolder.Callback, 
                 });
             }
         });
+    }
+
+    /**
+     * Translates the reticle square (view coordinates) into the camera preview
+     * frame (sensor coordinates: landscape, unrotated). Returns
+     * {left, top, width, height}, or null while the views are not laid out yet
+     * (the caller then decodes the whole frame).
+     *
+     * The preview SurfaceView is centred in the same parent as the reticle, so
+     * a view point maps to the frame by removing that centring offset, dividing
+     * by the fit scale and undoing the display rotation.
+     */
+    private int[] sensorCropRect() {
+        if (reticleView == null || previewView == null) return null;
+        if (previewWidth <= 0 || previewHeight <= 0) return null;
+        int viewWidth = previewView.getWidth();
+        int viewHeight = previewView.getHeight();
+        int rootWidth = reticleView.getWidth();
+        int rootHeight = reticleView.getHeight();
+        if (viewWidth <= 0 || viewHeight <= 0 || rootWidth <= 0 || rootHeight <= 0) return null;
+        RectF square = reticleView.getFrameRect();
+        if (square.isEmpty()) return null;
+
+        float offsetX = (rootWidth - viewWidth) / 2f;
+        float offsetY = (rootHeight - viewHeight) / 2f;
+        float x0 = Math.max(0f, square.left - offsetX);
+        float x1 = Math.min(viewWidth, square.right - offsetX);
+        float y0 = Math.max(0f, square.top - offsetY);
+        float y1 = Math.min(viewHeight, square.bottom - offsetY);
+        if (x1 - x0 < 16f || y1 - y0 < 16f) return null;
+
+        boolean rotated = previewRotation % 180 != 0;
+        float displayWidth = rotated ? previewHeight : previewWidth;
+        float displayHeight = rotated ? previewWidth : previewHeight;
+        float scale = viewWidth / displayWidth;
+        if (scale <= 0f) return null;
+
+        float dx0 = clamp(x0 / scale, 0f, displayWidth);
+        float dx1 = clamp(x1 / scale, 0f, displayWidth);
+        float dy0 = clamp(y0 / scale, 0f, displayHeight);
+        float dy1 = clamp(y1 / scale, 0f, displayHeight);
+        if (dx1 - dx0 < 16f || dy1 - dy0 < 16f) return null;
+
+        // Display -> sensor: the preview is rotated by previewRotation degrees
+        // clockwise for the screen, so the inverse rotation is applied here.
+        int left;
+        int top;
+        int cropWidth;
+        int cropHeight;
+        switch (previewRotation) {
+            case 90:
+                left = Math.round(dy0);
+                top = Math.round(previewHeight - dx1);
+                cropWidth = Math.round(dy1 - dy0);
+                cropHeight = Math.round(dx1 - dx0);
+                break;
+            case 270:
+                left = Math.round(previewWidth - dy1);
+                top = Math.round(dx0);
+                cropWidth = Math.round(dy1 - dy0);
+                cropHeight = Math.round(dx1 - dx0);
+                break;
+            case 180:
+                left = Math.round(previewWidth - dx1);
+                top = Math.round(previewHeight - dy1);
+                cropWidth = Math.round(dx1 - dx0);
+                cropHeight = Math.round(dy1 - dy0);
+                break;
+            default:
+                left = Math.round(dx0);
+                top = Math.round(dy0);
+                cropWidth = Math.round(dx1 - dx0);
+                cropHeight = Math.round(dy1 - dy0);
+        }
+        left = Math.max(0, left) & ~1;
+        top = Math.max(0, top) & ~1;
+        cropWidth = Math.min(cropWidth, previewWidth - left);
+        cropHeight = Math.min(cropHeight, previewHeight - top);
+        if (cropWidth < 16 || cropHeight < 16) return null;
+        return new int[]{left, top, cropWidth, cropHeight};
+    }
+
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     /**

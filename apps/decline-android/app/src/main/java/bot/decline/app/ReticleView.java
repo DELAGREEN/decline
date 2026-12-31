@@ -46,6 +46,11 @@ public class ReticleView extends View {
         bracketPaint.setStrokeJoin(Paint.Join.ROUND);
     }
 
+    /** The square to aim at, in this view's coordinates (empty before layout). */
+    public RectF getFrameRect() {
+        return new RectF(frameRect);
+    }
+
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);

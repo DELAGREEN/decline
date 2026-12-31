@@ -16,7 +16,7 @@
     <string name="ssl_cancel">Cancel</string>
     <string name="load_error">Could not load the page</string>
     <string name="scan_qr_button">Scan QR code</string>
-    <string name="qr_hint">Point the camera at the Decline QR code</string>
+    <string name="qr_hint">Place the Decline QR code inside the frame</string>
     <string name="qr_cancel">Cancel</string>
     <string name="qr_camera_denied">Camera access is required to scan</string>
     <string name="qr_no_camera">Camera unavailable</string>

@@ -10,6 +10,7 @@
     <string name="menu_refresh">Refresh</string>
     <string name="menu_address">Pairing address</string>
     <string name="menu_browser">Open in browser</string>
+    <string name="menu_more">More</string>
     <string name="ssl_title">Certificate not trusted</string>
     <string name="ssl_message">This app does not trust the certificate of that address.\n\nIf it is the self-signed Decline certificate from your computer you can continue. Better: install the Decline root certificate once (Settings → Security → Encryption &amp; credentials → Install a certificate → CA certificate) and reopen the page.\n\n%1$s</string>
     <string name="ssl_proceed">Continue</string>

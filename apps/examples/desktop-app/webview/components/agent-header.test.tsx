@@ -74,7 +74,7 @@ describe("AgentHeader title editor", () => {
 			`button[title="${title}"]`,
 		);
 		expect(container.querySelector("header")?.className).toContain(
-			"max-md:pl-28",
+			"max-md:pl-11",
 		);
 		expect(container.querySelector("header")?.className).toContain(
 			"max-md:h-7",

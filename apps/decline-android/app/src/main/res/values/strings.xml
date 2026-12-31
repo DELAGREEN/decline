@@ -10,6 +10,7 @@
     <string name="menu_refresh">Обновить</string>
     <string name="menu_address">Адрес подключения</string>
     <string name="menu_browser">Открыть в браузере</string>
+    <string name="menu_more">Ещё</string>
     <string name="ssl_title">Сертификат не доверен</string>
     <string name="ssl_message">Приложение не доверяет сертификату этого адреса.\n\nЕсли это самоподписанный сертификат Decline на вашем компьютере — можно продолжить. Надёжнее один раз установить корневой сертификат Decline на телефон (Настройки → Безопасность → Шифрование и учётные данные → Установить сертификат → Сертификат ЦС) и открыть страницу заново.\n\n%1$s</string>
     <string name="ssl_proceed">Продолжить</string>

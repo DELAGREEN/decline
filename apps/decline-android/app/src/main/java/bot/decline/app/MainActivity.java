@@ -2,22 +2,30 @@ package bot.decline.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.graphics.Bitmap;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.net.http.SslError;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
@@ -30,9 +38,14 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Decline for Android: a thin WebView client for the Decline desktop's mobile
@@ -84,7 +97,27 @@ public class MainActivity extends Activity {
             + "window.Notification=N;"
             + "})();";
 
+    /**
+     * Reads the page's own colours so the strips the system bars reserve above
+     * and below it blend in, and the status/navigation icons keep contrast.
+     * Canvas resolves CSS Color 4 values (the web UI paints with lab()/oklch())
+     * to sRGB bytes for us.
+     */
+    private static final String PAGE_CHROME_JS =
+            "(function(){try{"
+            + "var canvas=document.createElement('canvas');"
+            + "canvas.width=1;canvas.height=1;"
+            + "var ctx=canvas.getContext('2d');"
+            + "function rgb(value){ctx.clearRect(0,0,1,1);ctx.fillStyle='#000';"
+            + "ctx.fillStyle=value;ctx.fillRect(0,0,1,1);"
+            + "var d=ctx.getImageData(0,0,1,1).data;return [d[0],d[1],d[2]];}"
+            + "var s=getComputedStyle(document.body);"
+            + "return JSON.stringify({bg:rgb(s.backgroundColor),fg:rgb(s.color)});"
+            + "}catch(e){return '';}})()";
+
     private WebView webView;
+    private View webContainer;
+    private TextView overflowButton;
     private EditText urlInput;
     private String pairingHost;
     private String currentUrl;
@@ -202,7 +235,11 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        setContentView(root);
+        FrameLayout wrapper = new FrameLayout(this);
+        wrapper.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(applySystemBarInsets(wrapper));
     }
 
     private void pasteFromClipboard() {
@@ -249,12 +286,130 @@ public class MainActivity extends Activity {
                 .putString(KEY_URL, url)
                 .apply();
         ensureWebView();
-        setContentView(webView);
+        setContentView(buildWebContainer());
         clearWebViewCookies(() -> {
             if (webView != null) {
                 webView.loadUrl(url);
             }
         });
+    }
+
+    /**
+     * The web page fills the window; the overflow menu is a small button over
+     * the empty title-bar row the web UI reserves at its top (28px on phones),
+     * opposite the page's own sidebar toggle. There is no native action bar any
+     * more: it duplicated the row and pushed the page's toggle out of sight.
+     */
+    private View buildWebContainer() {
+        FrameLayout container = new FrameLayout(this);
+        container.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        overflowButton = new TextView(this);
+        overflowButton.setText("\u22EE");
+        overflowButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        overflowButton.setGravity(Gravity.CENTER);
+        overflowButton.setContentDescription(getString(R.string.menu_more));
+        overflowButton.setTextColor(0xB01F1F25);
+        TypedValue ripple = new TypedValue();
+        if (getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, ripple, true)) {
+            overflowButton.setBackgroundResource(ripple.resourceId);
+        }
+        overflowButton.setOnClickListener(this::showOverflowMenu);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                dp(40), dp(28), Gravity.TOP | Gravity.END);
+        params.setMarginEnd(dp(2));
+        container.addView(overflowButton, params);
+        webContainer = applySystemBarInsets(container);
+        return webContainer;
+    }
+
+    /** The three page actions the native action bar used to carry. */
+    private void showOverflowMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(Menu.NONE, 1, Menu.NONE, R.string.menu_refresh);
+        menu.getMenu().add(Menu.NONE, 2, Menu.NONE, R.string.menu_address);
+        menu.getMenu().add(Menu.NONE, 3, Menu.NONE, R.string.menu_browser);
+        menu.setOnMenuItemClickListener(this::onOptionsItemSelected);
+        menu.show();
+    }
+
+    /**
+     * Android 15+ (targetSdk 35 and up) lays the window out behind the system
+     * bars whether the app asks for it or not. With the WebView as the whole
+     * content its y=0 was the top of the screen, so the first row of the web UI
+     * — where the sidebar toggle lives — sat behind the status bar and the old
+     * native action bar and was neither visible nor tappable. The window is now
+     * edge-to-edge on purpose (the same on every Android 11+ device) and the
+     * content is padded by the system bar and keyboard insets: page coordinates
+     * start right below the status bar and the composer stays above the
+     * keyboard.
+     */
+    private View applySystemBarInsets(View content) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return EdgeToEdge.bind(this, content);
+        }
+        return content;
+    }
+
+    /** Paints the inset strips and picks status/navigation icon contrast. */
+    private void applyPageChrome(String result) {
+        if (result == null || result.isEmpty() || "null".equals(result)) return;
+        int background;
+        int foreground;
+        try {
+            String payload = new JSONArray("[" + result + "]").getString(0);
+            JSONObject colours = new JSONObject(payload);
+            JSONArray bg = colours.getJSONArray("bg");
+            JSONArray fg = colours.getJSONArray("fg");
+            background = Color.rgb(bg.getInt(0), bg.getInt(1), bg.getInt(2));
+            foreground = Color.rgb(fg.getInt(0), fg.getInt(1), fg.getInt(2));
+        } catch (Exception error) {
+            return;
+        }
+        if (webContainer != null) {
+            webContainer.setBackgroundColor(background);
+        }
+        if (overflowButton != null) {
+            overflowButton.setTextColor((foreground & 0x00FFFFFF) | 0xB0000000);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            double luminance = (0.299 * Color.red(background)
+                    + 0.587 * Color.green(background)
+                    + 0.114 * Color.blue(background)) / 255.0;
+            EdgeToEdge.styleSystemBars(this, luminance > 0.5);
+        }
+    }
+
+    /** API 30+ only: kept in its own class so older runtimes never load it. */
+    private static final class EdgeToEdge {
+        static View bind(Activity activity, View content) {
+            Window window = activity.getWindow();
+            window.setDecorFitsSystemWindows(false);
+            // Decline's web UI opens in the light theme: dark status bar icons
+            // until the page reports its own colours.
+            styleSystemBars(activity, true);
+            content.setOnApplyWindowInsetsListener((view, insets) -> {
+                Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars()
+                                | WindowInsets.Type.ime()
+                                | WindowInsets.Type.displayCutout());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return insets;
+            });
+            content.requestApplyInsets();
+            return content;
+        }
+
+        static void styleSystemBars(Activity activity, boolean darkIcons) {
+            WindowInsetsController controller =
+                    activity.getWindow().getInsetsController();
+            if (controller == null) return;
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            controller.setSystemBarsAppearance(darkIcons ? mask : 0, mask);
+        }
     }
 
     /**
@@ -348,6 +503,7 @@ public class MainActivity extends Activity {
         public void onPageFinished(WebView view, String url) {
             currentUrl = url;
             view.evaluateJavascript(NOTIFICATION_SHIM_JS, null);
+            view.evaluateJavascript(PAGE_CHROME_JS, MainActivity.this::applyPageChrome);
         }
 
         @Override
@@ -463,14 +619,7 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------- menu
 
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        menu.add(Menu.NONE, 1, Menu.NONE, R.string.menu_refresh);
-        menu.add(Menu.NONE, 2, Menu.NONE, R.string.menu_address);
-        menu.add(Menu.NONE, 3, Menu.NONE, R.string.menu_browser);
-        return true;
-    }
-
+    /** Handles the overflow menu items ({@link #showOverflowMenu}). */
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         switch (item.getItemId()) {
@@ -515,6 +664,8 @@ public class MainActivity extends Activity {
             webView.destroy();
             webView = null;
         }
+        overflowButton = null;
+        webContainer = null;
         super.onDestroy();
     }
 }

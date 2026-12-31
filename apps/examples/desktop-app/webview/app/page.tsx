@@ -1329,7 +1329,7 @@ function App() {
 							<SidebarRail />
 						</Sidebar>
 						<SidebarInset className="min-h-0 min-w-0 overflow-hidden">
-							<SidebarTrigger className="absolute left-20 top-0 z-40 md:hidden" />
+							<SidebarTrigger className="absolute left-1.5 top-0 z-40 size-7 rounded-md border border-border/70 bg-background/85 [&_svg]:size-4 md:hidden" />
 							<WindowTitleBar />
 							<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
 								{view === "sessions" ? (

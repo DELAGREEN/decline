@@ -25,7 +25,7 @@ The upstream project is Apache-2.0 licensed (© Cline Bot Inc.) — see [LICENSE
 - **cline.bot services are disabled.** The Decline profile pins the upstream Cline provider stage to `removed` (`CLINE_PROVIDER_STAGE=removed` in `src-tauri/src/main.rs`, read by `sidecar/feature-flags.ts`), which retires the Cline/ClinePass providers, account page, credit purchases, Cline Cloud tasks, connectors and Cline sign-in. Settings navigation, the sidebar account row, the onboarding card and the welcome notice are gated on the same capability.
 - **Long sessions resume from the hub instead of riding in the start command.** A hub accepts one WebSocket message up to 16 MiB only (Bun's server drops the socket with “Received too big message”; clients see `Hub connection closed (code=1006, reason=Connection ended)`), and a resumed transcript was shipped as `initialMessages` inside `session.create` — a long conversation (tens of megabytes) killed the hub connection mid-start and the run failed. The sidecar now starts a session whose transcript already lives in the hub with `StartSessionInput.resumeStoredHistory` (`sidecar/chat-session.ts`: `handleStart` for a stored resume, `startRebuiltSession` for a provider switch), `HubRuntimeHost.startSession` sends `session.resume` instead of `session.create` and leaves the messages out of the payload, and the hub's `handleSessionResume` reads the transcript from its own store (that handler already existed for the cloud controller). Explicit messages — a fork, a checkpoint rebuild, a session the hub has lost — still travel with the request, and `NodeHubClient.command` refuses a frame above the limit with `hub_command_too_large` instead of taking every pending command on the connection down with it.
 - **Rebranding.** User-visible copy renders as “Decline” via `webview/lib/brand.ts` (`rebrandText`, applied by the DOM pass and to the native window title). Links, the “Cline Bot Inc.” license attribution, and lowercase identifiers/commands (`cline-cli`, `cline doctor fix`, `cline_mcp_settings.json`, `~/.cline`) are deliberately left untouched.
-- **Own channel and versioning.** `productName: Decline`, `identifier: bot.decline.app`, `mainBinaryName: decline-app`, bundled CLI `bin/decline-cli`, public version label from `apps/examples/desktop-app/package.json` (`X.Y.Z_pre`, currently `0.0.7_pre`), auto-update disabled (`plugins.updater.endpoints: []`).
+- **Own channel and versioning.** `productName: Decline`, `identifier: bot.decline.app`, `mainBinaryName: decline-app`, bundled CLI `bin/decline-cli`, public version label from `apps/examples/desktop-app/package.json` (`X.Y.Z_pre`, currently `0.0.8_pre`), auto-update disabled (`plugins.updater.endpoints: []`).
 
 ## Runtime layout
 
@@ -151,6 +151,10 @@ How serving works:
   768px. The UI is installable as a PWA (`webview/public/manifest.webmanifest`).
 - Root containers use `dvh` units (`h-dvh`, `min-h-dvh`) so mobile browser
   chrome no longer scrolls the app header off-screen.
+- On phones the sidebar toggle sits at the very left of the web UI's title row
+  (`SidebarTrigger` in `app/page.tsx`: `left-1.5`, a bordered chip with a
+  16px icon) instead of 80px in; the chat header title lines up with it
+  (`agent-header.tsx`: `max-md:pl-11`).
 
 The build copies `webview/out` to `src-tauri/webview-out` (`bun.mts`) and the
 Decline configs bundle it as a resource, so an installed app can serve the UI;
@@ -230,6 +234,25 @@ needed, agent question) to Android system notifications through the
 `DeclineAndroid` bridge (`NotificationBridge.java`), asking for the Android 13+
 `POST_NOTIFICATIONS` permission on first use. It does not run any agent code:
 the agent stays on the desktop, same as in a phone browser.
+
+- **No native action bar, and the page starts below the status bar.** Android
+  15+ (targetSdk 35+, the app targets 36) lays the window out behind the system
+  bars whether the app asks or not. With the WebView as the whole content its
+  y=0 was the top of the screen, so the first row of the web UI — the sidebar
+  toggle — sat behind the status bar *and* behind the app's own action bar and
+  could neither be seen nor tapped (a OnePlus on Android 16 reproduced it, an
+  older Xiaomi did not). The action bar is gone (the web UI already reserves
+  its own 28px title row) and the window goes edge-to-edge on purpose:
+  `MainActivity.applySystemBarInsets` (`API 30+`,
+  `setDecorFitsSystemWindows(false)` + `systemBars | ime | displayCutout`
+  insets as padding) so page coordinates start right below the status bar and
+  the composer stays above the keyboard. The three page actions (Refresh,
+  pairing link, open in browser) moved from the action-bar overflow into a
+  small ⋮ button over the web UI's empty title row (`buildWebContainer`,
+  `showOverflowMenu` → the same `onOptionsItemSelected`). The strips the insets
+  reserve take the page's own background/foreground colours (`PAGE_CHROME_JS`
+  resolves the web UI's `lab()` colours through a canvas, `applyPageChrome`
+  paints the strips and picks dark/light status & navigation icons).
 
 Build without Gradle (uses the Android SDK build-tools directly, no network):
 

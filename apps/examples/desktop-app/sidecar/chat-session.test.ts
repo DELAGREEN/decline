@@ -315,12 +315,15 @@ describe("starting SSH sessions", () => {
 		expect(start).toHaveBeenCalledOnce();
 	});
 
-	it("preserves existing remote history when starting a session", async () => {
+	it("resumes a stored remote history from the hub instead of sending it back", async () => {
 		const { ctx, config, start } = setup();
 		await handleChatSessionCommand(ctx, { action: "start", config });
+		// A long transcript is larger than one hub message (16 MiB) and the hub
+		// already persists it, so the start asks it to resume from its store.
 		expect(start).toHaveBeenCalledWith(
-			expect.objectContaining({ initialMessages: transcript }),
+			expect.objectContaining({ resumeStoredHistory: true }),
 		);
+		expect(start.mock.calls[0]?.[0]).not.toHaveProperty("initialMessages");
 		expect(ctx.liveSessions.get(sessionId)?.messages).toEqual(transcript);
 	});
 
@@ -1755,7 +1758,7 @@ describe("first-send connection updates", () => {
 		);
 	});
 
-	it("rebuilds the same session with its transcript before a provider switch", async () => {
+	it("rebuilds the same session from the hub's stored transcript before a provider switch", async () => {
 		const {
 			ctx,
 			readMessages,
@@ -1779,6 +1782,9 @@ describe("first-send connection updates", () => {
 
 		expect(readMessages).toHaveBeenCalledWith(sessionId);
 		expect(stop).toHaveBeenCalledWith(sessionId);
+		// The session keeps its id, so the hub resumes from its own store: the
+		// transcript never travels in the start command (a long one exceeds the
+		// 16 MiB a single hub message may carry).
 		expect(start).toHaveBeenCalledWith(
 			expect.objectContaining({
 				config: expect.objectContaining({
@@ -1786,12 +1792,10 @@ describe("first-send connection updates", () => {
 					modelId: "gpt-5.3-codex",
 					sessionId,
 				}),
-				initialMessages: [
-					{ role: "user", content: "first prompt" },
-					{ role: "assistant", content: "first response" },
-				],
+				resumeStoredHistory: true,
 			}),
 		);
+		expect(start.mock.calls[0]?.[0]).not.toHaveProperty("initialMessages");
 		expect(updateSessionConnection).toHaveBeenCalledWith(sessionId, {
 			providerId: "openai-codex",
 			modelId: "gpt-5.3-codex",

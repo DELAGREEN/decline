@@ -343,6 +343,36 @@ describe("NodeHubClient", () => {
 			}
 		});
 
+		it("refuses a command larger than one hub message instead of dropping the connection", async () => {
+			vi.stubGlobal("WebSocket", MockWebSocket);
+			const client = new NodeHubClient({ url: "ws://127.0.0.1:25463/hub" });
+			try {
+				await client.connect();
+				const socket = MockWebSocket.instances[0];
+				// The hub runs on Bun, whose WebSocket server drops the whole
+				// connection (code 1006) past 16 MiB — every pending command on
+				// the socket failed with it, so the frame never leaves the client.
+				const oversized = {
+					sessionId: "sess-big",
+					initialMessages: "x".repeat(16 * 1024 * 1024 + 1024),
+				};
+				await expect(
+					client.command("session.create", oversized, "sess-big"),
+				).rejects.toMatchObject({ code: "hub_command_too_large" });
+				expect(socket.sentFrames).not.toContainEqual(
+					expect.objectContaining({
+						envelope: expect.objectContaining({ command: "session.create" }),
+					}),
+				);
+				// A refused frame leaves the connection usable.
+				await expect(client.command("session.list")).resolves.toMatchObject({
+					ok: true,
+				});
+			} finally {
+				await client.dispose();
+			}
+		});
+
 		it("unregisters before closing when disposed", async () => {
 			vi.stubGlobal("WebSocket", MockWebSocket);
 

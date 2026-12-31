@@ -355,6 +355,76 @@ describe("HubRuntimeHost", () => {
 		});
 	});
 
+	it("resumes a stored session with session.resume instead of shipping its transcript", async () => {
+		subscribeMock.mockReturnValue(() => {});
+		commandMock.mockResolvedValue({
+			payload: {
+				session: {
+					sessionId: "sess-big",
+					status: "idle",
+					createdAt: Date.now(),
+					updatedAt: Date.now(),
+					workspaceRoot: "/tmp/project",
+					cwd: "/tmp/project",
+				},
+			},
+		});
+
+		const { HubRuntimeHost } = await import("./hub-runtime-host");
+		const host = new HubRuntimeHost({ url: "ws://127.0.0.1:25463/hub" });
+
+		const started = await host.startSession({
+			config: { ...createConfig(), sessionId: "sess-big" },
+			source: SessionSource.DESKTOP,
+			interactive: true,
+			resumeStoredHistory: true,
+		});
+
+		expect(started.sessionId).toBe("sess-big");
+		expect(commandMock).toHaveBeenCalledTimes(1);
+		const [command, payload] = commandMock.mock.calls[0] ?? [];
+		expect(command).toBe("session.resume");
+		// The messages would be tens of megabytes for a long session and the
+		// hub reads them from its own store for this command.
+		expect(payload).not.toHaveProperty("initialMessages");
+		expect(payload).toMatchObject({
+			sessionConfig: expect.objectContaining({ sessionId: "sess-big" }),
+		});
+	});
+
+	it("keeps shipping initial messages when they do not come from the hub's store", async () => {
+		subscribeMock.mockReturnValue(() => {});
+		commandMock.mockResolvedValue({
+			payload: {
+				session: {
+					sessionId: "sess-fork",
+					status: "idle",
+					createdAt: Date.now(),
+					updatedAt: Date.now(),
+					workspaceRoot: "/tmp/project",
+					cwd: "/tmp/project",
+				},
+			},
+		});
+		const initialMessages = [
+			{ role: "user" as const, content: "forked prompt" },
+		];
+
+		const { HubRuntimeHost } = await import("./hub-runtime-host");
+		const host = new HubRuntimeHost({ url: "ws://127.0.0.1:25463/hub" });
+
+		await host.startSession({
+			config: { ...createConfig(), sessionId: "sess-fork" },
+			source: SessionSource.DESKTOP,
+			interactive: true,
+			initialMessages,
+		});
+
+		const [command, payload] = commandMock.mock.calls[0] ?? [];
+		expect(command).toBe("session.create");
+		expect(payload).toMatchObject({ initialMessages });
+	});
+
 	it("reconstructs tool content updates from hub events", async () => {
 		let onEvent: ((event: HubEventEnvelope) => void) | undefined;
 		subscribeMock.mockImplementation((listener) => {

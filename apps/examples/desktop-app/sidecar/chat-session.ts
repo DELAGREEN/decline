@@ -1074,21 +1074,32 @@ async function handleStart(
 	const requestedSessionId = String(
 		config.sessionId ?? config.session_id ?? "",
 	).trim();
-	const initialMessages =
+	const explicitInitialMessages =
 		Array.isArray(config.initialMessages) && config.initialMessages.length > 0
 			? config.initialMessages
-			: requestedSessionId
-				? binding.kind === "ssh"
-					? await manager
-							.readMessages(requestedSessionId)
-							.catch((error: unknown) => {
-								// The desktop supplies an ID before a new remote session exists.
-								// Only this startup read may treat missing history as empty.
-								if (isSessionNotFoundError(error)) return undefined;
-								throw error;
-							})
-					: (readPersistedChatMessages(requestedSessionId) ?? undefined)
-				: undefined;
+			: undefined;
+	const initialMessages =
+		explicitInitialMessages ??
+		(requestedSessionId
+			? binding.kind === "ssh"
+				? await manager
+						.readMessages(requestedSessionId)
+						.catch((error: unknown) => {
+							// The desktop supplies an ID before a new remote session exists.
+							// Only this startup read may treat missing history as empty.
+							if (isSessionNotFoundError(error)) return undefined;
+							throw error;
+						})
+				: (readPersistedChatMessages(requestedSessionId) ?? undefined)
+			: undefined);
+	// A transcript the hub already persists is resumed from its own store
+	// (`session.resume`) instead of riding along in the start command: one hub
+	// message caps at 16 MiB (Bun drops the socket past that), so a long
+	// session used to fail its resume with "Hub connection closed (code=1006)".
+	// Explicit messages (a fork, a checkpoint rebuild) still travel with the
+	// request — only the hub has nowhere else to read them from.
+	const resumeStoredHistory =
+		!explicitInitialMessages && (initialMessages?.length ?? 0) > 0;
 	// Resolved once start() returns; the mistake-limit prompt reads it lazily.
 	let startedSessionId = requestedSessionId;
 	const coreConfig: JsonRecord = {
@@ -1113,7 +1124,11 @@ async function handleStart(
 		...splitCoreSessionConfig(coreConfig as unknown as ClineCoreStartConfig),
 		source: SessionSource.DESKTOP,
 		interactive: true,
-		...(initialMessages ? { initialMessages } : {}),
+		...(resumeStoredHistory
+			? { resumeStoredHistory: true }
+			: initialMessages
+				? { initialMessages }
+				: {}),
 		toolPolicies: resolveToolPolicies(config),
 		sessionMetadata:
 			binding.kind === "ssh"
@@ -1286,6 +1301,16 @@ async function startRebuiltSession(
 	systemPrompt: string,
 	messages: MessageWithMetadata[],
 	compactionState: SessionCompactionState | undefined,
+	options: {
+		/**
+		 * The hub still persists this session, so it resumes the transcript from
+		 * its own store instead of receiving `messages` in the start command —
+		 * a long transcript is larger than one hub message may be (16 MiB).
+		 * Rebuilding a session the hub has lost must leave this off: the hub
+		 * has nowhere else to read the messages from.
+		 */
+		resumeStoredHistory?: boolean;
+	} = {},
 ): Promise<void> {
 	const projectedMessages = compactionState
 		? projectSessionCompactionState(compactionState, messages)
@@ -1304,7 +1329,9 @@ async function startRebuiltSession(
 		),
 		source: SessionSource.DESKTOP,
 		interactive: true,
-		initialMessages: messages,
+		...(options.resumeStoredHistory
+			? { resumeStoredHistory: true }
+			: { initialMessages: messages }),
 		...(projectedMessages
 			? {
 					initialCompactionState: createSessionCompactionState({
@@ -1370,6 +1397,8 @@ async function rebuildSessionForProviderChange(
 			nextSystemPrompt,
 			messages,
 			compactionState,
+			// Same session id: the hub still holds the transcript it resumes.
+			{ resumeStoredHistory: true },
 		);
 		replacementStarted = true;
 		// Reusing a session id preserves its existing manifest. Treat refreshing
@@ -1392,6 +1421,7 @@ async function rebuildSessionForProviderChange(
 				previousSystemPrompt,
 				messages,
 				compactionState,
+				{ resumeStoredHistory: true },
 			);
 			await manager.updateSessionConnection(
 				sessionId,

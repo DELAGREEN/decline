@@ -165,6 +165,16 @@ export interface StartSessionInput {
 	interactive?: boolean;
 	sessionMetadata?: Record<string, unknown>;
 	initialMessages?: LlmsProviders.MessageWithMetadata[];
+	/**
+	 * Resume a session the host already stores from that stored transcript
+	 * (`session.resume`) instead of shipping the messages with the start
+	 * request. A long conversation is tens of megabytes, and a hub accepts a
+	 * single WebSocket message only up to 16 MiB (Bun's server drops the
+	 * socket with code 1006 past that), so a transcript this large used to
+	 * fail the resume with "Hub connection closed". Requires
+	 * `config.sessionId` to name a session the host persists.
+	 */
+	resumeStoredHistory?: boolean;
 	initialCompactionState?: SessionCompactionState;
 	userImages?: string[];
 	userFiles?: string[];

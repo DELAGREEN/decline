@@ -875,37 +875,50 @@ export class HubRuntimeHost implements RuntimeHost {
 		);
 		const plannedSessionId =
 			input.config.sessionId?.trim() || createSessionId();
+		// A session the hub already persists is resumed from its stored
+		// transcript: the messages would otherwise ride in the command payload,
+		// and a long conversation is larger than the biggest WebSocket message
+		// the hub accepts (16 MiB), which dropped the hub connection mid-start
+		// instead of resuming the session.
+		const resumeStoredHistory =
+			input.resumeStoredHistory === true &&
+			Boolean(input.config.sessionId?.trim());
 		const sendCreateCommand = () =>
-			this.client.command("session.create", {
-				workspaceRoot: input.config.workspaceRoot?.trim() || input.config.cwd,
-				cwd: input.config.cwd,
-				sessionConfig: toJsonRecord(
-					buildCommandSessionConfig(input, plannedSessionId),
-				),
-				metadata: buildCommandSessionMetadata(input),
-				runtimeOptions: {
-					...(clientContext ? { clientContext } : {}),
-					...(userContext ? { userContext } : {}),
-					...(clientContributions.manifest.length > 0
-						? { clientContributions: clientContributions.manifest }
+			this.client.command(
+				resumeStoredHistory ? "session.resume" : "session.create",
+				{
+					workspaceRoot: input.config.workspaceRoot?.trim() || input.config.cwd,
+					cwd: input.config.cwd,
+					sessionConfig: toJsonRecord(
+						buildCommandSessionConfig(input, plannedSessionId),
+					),
+					metadata: buildCommandSessionMetadata(input),
+					runtimeOptions: {
+						...(clientContext ? { clientContext } : {}),
+						...(userContext ? { userContext } : {}),
+						...(clientContributions.manifest.length > 0
+							? { clientContributions: clientContributions.manifest }
+							: {}),
+						...(input.localRuntime?.configExtensions
+							? { configExtensions: input.localRuntime.configExtensions }
+							: {}),
+					},
+					toolPolicies: toJsonRecord(
+						input.toolPolicies as Record<string, unknown> | undefined,
+					),
+					...(input.plugins
+						? {
+								plugins: toJsonRecord(input.plugins as Record<string, unknown>),
+							}
 						: {}),
-					...(input.localRuntime?.configExtensions
-						? { configExtensions: input.localRuntime.configExtensions }
+					...(resumeStoredHistory
+						? {}
+						: { initialMessages: input.initialMessages }),
+					...(input.initialCompactionState
+						? { initialCompactionState: input.initialCompactionState }
 						: {}),
 				},
-				toolPolicies: toJsonRecord(
-					input.toolPolicies as Record<string, unknown> | undefined,
-				),
-				...(input.plugins
-					? {
-							plugins: toJsonRecord(input.plugins as Record<string, unknown>),
-						}
-					: {}),
-				initialMessages: input.initialMessages,
-				...(input.initialCompactionState
-					? { initialCompactionState: input.initialCompactionState }
-					: {}),
-			});
+			);
 		this.registerPlannedSession(
 			plannedSessionId,
 			capabilities,

@@ -248,6 +248,14 @@ const DEFAULT_HUB_CLOSED_MESSAGE = "Hub connection closed";
 const HUB_RECONNECT_INITIAL_DELAY_MS = 250;
 const HUB_RECONNECT_MAX_DELAY_MS = 5_000;
 const HUB_RECONNECT_JITTER_RATIO = 0.5;
+/**
+ * The hub daemon runs on Bun, whose WebSocket server rejects a message past
+ * 16 MiB and drops the whole connection ("Received too big message"; the
+ * client only reports "Hub connection closed (code=1006)"). That used to take
+ * every pending command down with it, so a frame this large is refused before
+ * it is sent and the caller learns which command exceeded the limit.
+ */
+const HUB_MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 
 export type HubTransportErrorCode =
 	| "hub_connect_timeout"
@@ -803,7 +811,7 @@ export class NodeHubClient {
 			});
 		});
 		try {
-			this.sendFrame({
+			const frame: HubTransportFrame = {
 				kind: "command",
 				envelope: {
 					version: "v1",
@@ -814,7 +822,19 @@ export class NodeHubClient {
 					timeoutMs: effectiveTimeoutMs,
 					payload,
 				},
-			});
+			};
+			// Serialize once: the size guard must look at the exact bytes the hub
+			// will receive, and the frame is too big to build twice.
+			const serialized = JSON.stringify(frame);
+			const bytes = Buffer.byteLength(serialized, "utf8");
+			if (bytes > HUB_MAX_MESSAGE_BYTES) {
+				throw new HubCommandError(
+					command,
+					"hub_command_too_large",
+					`Hub command ${command} needs ${bytes} bytes in one message, above the ${HUB_MAX_MESSAGE_BYTES}-byte limit a hub accepts (larger transcripts are resumed from the hub's own storage with session.resume).`,
+				);
+			}
+			this.sendSerializedFrame(serialized);
 		} catch (error) {
 			this.pendingReplies.delete(requestId);
 			throw error;
@@ -978,6 +998,11 @@ export class NodeHubClient {
 	}
 
 	private sendFrame(frame: HubTransportFrame): void {
+		this.sendSerializedFrame(JSON.stringify(frame));
+	}
+
+	/** Sends a frame that has already been serialized (see the size guard). */
+	private sendSerializedFrame(serialized: string): void {
 		if (!this.socket || this.socket.readyState !== 1) {
 			if (
 				this.lastCloseError.code === "hub_connection_closed" &&
@@ -990,7 +1015,7 @@ export class NodeHubClient {
 			}
 			throw this.lastCloseError;
 		}
-		this.socket.send(JSON.stringify(frame));
+		this.socket.send(serialized);
 	}
 
 	private sendSubscriptionFrame(

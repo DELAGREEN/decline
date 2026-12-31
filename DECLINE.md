@@ -212,8 +212,14 @@ link, can paste one from the clipboard or receive it via *Share → Decline*, op
 file inputs (attachments) with the system picker, sends links to other hosts to
 the browser, walks the WebView history on Back, and — for the self-signed HTTPS
 listener — shows a confirmation dialog (or use the installed Decline CA and get
-no dialog at all). It does not run any agent code: the agent stays on the
-desktop, same as in a phone browser.
+no dialog at all). The pairing QR code can be scanned in-app
+(`QrScanActivity`: camera preview + ZXing core from `app/libs`, no Google Play
+Services). Notifications: a JS shim injected into every page maps the standard
+`Notification` API the mobile web UI already uses (turn finished, approval
+needed, agent question) to Android system notifications through the
+`DeclineAndroid` bridge (`NotificationBridge.java`), asking for the Android 13+
+`POST_NOTIFICATIONS` permission on first use. It does not run any agent code:
+the agent stays on the desktop, same as in a phone browser.
 
 Build without Gradle (uses the Android SDK build-tools directly, no network):
 

@@ -25,3 +25,9 @@ android {
 		targetCompatibility = JavaVersion.VERSION_17
 	}
 }
+
+dependencies {
+	// Bundled into the repo so the Gradle-free build (scripts/build-apk.sh)
+	// works offline; the QR scanner decodes with it.
+	implementation(files("libs/zxing-core-3.5.3.jar"))
+}

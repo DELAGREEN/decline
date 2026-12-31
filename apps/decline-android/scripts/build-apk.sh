@@ -88,14 +88,32 @@ SOURCES=()
 while IFS= read -r -d '' file; do
 	SOURCES+=("$file")
 done < <(find "$ROOT/app/src/main/java" "$OUT/gen" -name '*.java' -print0)
-"$JDK_BIN/javac" -source 8 -target 8 -encoding UTF-8 \
+# Bundled jars (ZXing core for the QR scanner).
+LIB_JARS=()
+for jar in "$ROOT"/app/libs/*.jar; do
+	if [ -f "$jar" ]; then
+		LIB_JARS+=("$jar")
+	fi
+done
+LIB_CP=""
+if [ "${#LIB_JARS[@]}" -gt 0 ]; then
+	LIB_CP="$(IFS=:; echo "${LIB_JARS[*]}")"
+fi
+if ! "$JDK_BIN/javac" -source 8 -target 8 -encoding UTF-8 \
 	-bootclasspath "$ANDROID_JAR:$BUILD_TOOLS/core-lambda-stubs.jar" \
-	-d "$OUT/classes" "${SOURCES[@]}" 2>&1 |
-	grep -v -E 'warning: \[options\]|bootstrap class path|source value 8|target value 8' || true
+	${LIB_CP:+-classpath "$LIB_CP"} \
+	-d "$OUT/classes" "${SOURCES[@]}" > "$OUT/javac.log" 2>&1; then
+	cat "$OUT/javac.log" >&2
+	echo "error: javac failed" >&2
+	exit 1
+fi
+grep -v -E 'warning: \[options\]|bootstrap class path|source value 8|target value 8' \
+	"$OUT/javac.log" || true
 
 echo "4/6 d8"
 "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --min-api "$MIN_SDK" \
-	--output "$OUT/dex" $(find "$OUT/classes" -name '*.class' -print | sort)
+	--output "$OUT/dex" $(find "$OUT/classes" -name '*.class' -print | sort) \
+	${LIB_JARS[@]+"${LIB_JARS[@]}"}
 (cd "$OUT/dex" && zip -q "$OUT/app-unsigned.apk" classes.dex)
 
 echo "5/6 zipalign"

@@ -2,6 +2,7 @@ package bot.decline.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Bitmap;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -46,6 +47,39 @@ public class MainActivity extends Activity {
     private static final String PREFS = "decline";
     private static final String KEY_URL = "pairing_url";
     private static final int REQUEST_FILE = 1001;
+    private static final int REQUEST_QR = 1002;
+
+    /**
+     * The mobile web UI notifications go through the standard Notification
+     * API; a plain WebView has none. This shim forwards them to the Android
+     * notification shade through the DeclineAndroid bridge. Injected on every
+     * page start (and again on finish, in case the page raced ahead).
+     */
+    private static final String NOTIFICATION_SHIM_JS =
+            "(function(){"
+            + "if(window.__declineNotificationShim){return;}"
+            + "var b=window.DeclineAndroid;"
+            + "if(!b||typeof b.notify!=='function'){return;}"
+            + "window.__declineNotificationShim=true;"
+            + "function N(t,o){if(!(this instanceof N)){return new N(t,o);}"
+            + "o=o||{};this.title=t==null?'':String(t);"
+            + "this.body=o.body==null?'':String(o.body);"
+            + "this.tag=o.tag==null?'':String(o.tag);"
+            + "this.silent=o.silent===true;this.onclick=null;this.onclose=null;"
+            + "this.closed=false;try{b.notify(this.tag,this.title,this.body,this.silent);}catch(e){}}"
+            + "try{Object.defineProperty(N,'permission',{get:function(){"
+            + "try{return String(b.notificationPermission());}catch(e){return 'default';}}});"
+            + "}catch(e){}"
+            + "N.requestPermission=function(){return new Promise(function(r){"
+            + "window.__declineNotifyPermissionResult=function(v){"
+            + "try{delete window.__declineNotifyPermissionResult;}catch(e){}"
+            + "r(String(v||'default'));};"
+            + "try{b.requestNotificationPermission();}catch(e){r('denied');}});};"
+            + "N.prototype.close=function(){this.closed=true;"
+            + "try{b.cancelNotification(this.tag);}catch(e){}"
+            + "if(typeof this.onclose==='function'){try{this.onclose();}catch(e){}}};"
+            + "window.Notification=N;"
+            + "})();";
 
     private WebView webView;
     private EditText urlInput;
@@ -53,10 +87,12 @@ public class MainActivity extends Activity {
     private String currentUrl;
     private ValueCallback<Uri[]> fileCallback;
     private AlertDialog sslDialog;
+    private NotificationBridge notificationBridge;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        NotificationBridge.ensureChannel(this);
         String fromIntent = readUrlFromIntent(getIntent());
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         String saved = prefs.getString(KEY_URL, null);
@@ -138,6 +174,14 @@ public class MainActivity extends Activity {
         paste.setText(R.string.paste_button);
         paste.setOnClickListener(v -> pasteFromClipboard());
         root.addView(paste, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button scan = new Button(this);
+        scan.setText(R.string.scan_qr_button);
+        scan.setOnClickListener(v ->
+                startActivityForResult(new Intent(this, QrScanActivity.class), REQUEST_QR));
+        root.addView(scan, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -235,6 +279,8 @@ public class MainActivity extends Activity {
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(webView, true);
+        notificationBridge = new NotificationBridge(this, webView);
+        webView.addJavascriptInterface(notificationBridge, "DeclineAndroid");
         webView.setWebViewClient(new DeclineWebViewClient());
         webView.setWebChromeClient(new DeclineWebChromeClient());
     }
@@ -262,8 +308,16 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            // Runs before the page scripts do in practice; harmless when late
+            // because the shim is idempotent and re-injected on finish.
+            view.evaluateJavascript(NOTIFICATION_SHIM_JS, null);
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
             currentUrl = url;
+            view.evaluateJavascript(NOTIFICATION_SHIM_JS, null);
         }
 
         @Override
@@ -320,13 +374,46 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (NotificationBridge.isPermissionRequest(requestCode) && notificationBridge != null) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            notificationBridge.onPermissionResult(granted);
+        }
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_FILE && fileCallback != null) {
             fileCallback.onReceiveValue(
                     WebChromeClient.FileChooserParams.parseResult(resultCode, data));
             fileCallback = null;
+            return;
         }
+        if (requestCode == REQUEST_QR && resultCode == RESULT_OK && data != null) {
+            String scanned = data.getStringExtra(QrScanActivity.EXTRA_RESULT);
+            if (scanned != null) {
+                String url = extractUrl(scanned);
+                if (url != null) {
+                    connect(url);
+                } else {
+                    Toast.makeText(this, R.string.connect_invalid, Toast.LENGTH_SHORT).show();
+                }
+            }
+        }
+    }
+
+    /** First http(s) URL in a scanned QR payload, or null. */
+    private static String extractUrl(String text) {
+        if (text == null) return null;
+        for (String part : text.trim().split("\\s+")) {
+            if (part.startsWith("http://") || part.startsWith("https://")) {
+                return part;
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------- menu

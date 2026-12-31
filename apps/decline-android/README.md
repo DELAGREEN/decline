@@ -3,8 +3,9 @@
 A thin WebView client for the Decline desktop's mobile web page
 (*Settings → Mobile access* on the desktop gives a pairing link).
 
-- Remembers the last pairing link; paste from the clipboard or send a link
-  with *Share → Decline* from a browser.
+- Remembers the last pairing link; paste from the clipboard, send a link with
+  *Share → Decline* from a browser, or scan the QR code from
+  *Settings → Mobile access* with the built-in scanner.
 - Keeps the agent on the desktop — the phone is a control surface, same as a
   phone browser.
 - File inputs (attachments) open the system picker; links to other hosts open
@@ -14,6 +15,10 @@ A thin WebView client for the Decline desktop's mobile web page
   (`https://<desktop>:<tls port>/ca.crt`, then Android → Settings → Security →
   Encryption & credentials → Install a certificate → CA certificate) and get no
   dialog at all.
+- Notifications: the page's standard `Notification` API (turn finished, approval
+  needed, agent question) is shimmed to Android system notifications — the app
+  asks for the notification permission, posts the notification and removes it
+  when the page closes it.
 
 ## Build
 
@@ -36,7 +41,10 @@ Java sources only, no AndroidX).
 
 | Path | Purpose |
 |---|---|
-| `app/src/main/java/bot/decline/app/MainActivity.java` | the whole app: pairing screen + WebView |
+| `app/src/main/java/bot/decline/app/MainActivity.java` | pairing screen + WebView, notification JS shim |
+| `app/src/main/java/bot/decline/app/QrScanActivity.java` | QR scanner (camera preview + ZXing decode) |
+| `app/src/main/java/bot/decline/app/NotificationBridge.java` | `@JavascriptInterface` bridge to Android notifications |
+| `app/libs/zxing-core-3.5.3.jar` | bundled ZXing core (Apache-2.0) for QR decoding |
 | `app/src/main/AndroidManifest.xml` | `INTERNET`, cleartext allowed (LAN http), launcher + *Share* intent |
 | `app/src/main/res/values*/strings.xml` | Russian (default) + English UI strings |
 | `scripts/build-apk.sh` | Gradle-free build |

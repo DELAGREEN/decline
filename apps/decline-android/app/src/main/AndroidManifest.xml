@@ -8,6 +8,14 @@
 
     <!-- Talks to the Decline desktop sidecar on the local network. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app QR scanner for the pairing link. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Turn-finished / approval notifications from the web UI. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
 
     <application
         android:allowBackup="true"
@@ -38,5 +46,12 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".QrScanActivity"
+            android:exported="false"
+            android:label="@string/scan_qr_button"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

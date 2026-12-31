@@ -5,6 +5,7 @@ import type { SessionThread } from "@/hooks/use-session-history";
 import {
 	createFolderId,
 	nextFolderName,
+	normalizeSessionFolders,
 	parseSessionFolders,
 	partitionThreadsByFolder,
 	readSessionFoldersFromWindow,
@@ -76,6 +77,21 @@ describe("session folders storage", () => {
 		expect(parseSessionFolders(null)).toEqual([]);
 		expect(parseSessionFolders("not json")).toEqual([]);
 		expect(parseSessionFolders('{"id":"folder_1"}')).toEqual([]);
+	});
+
+	it("normalizes the folder list shared by the sidecar", () => {
+		// Same rules as the local cache: the desktop profile may be edited by
+		// another client, so its payload is validated before use.
+		expect(
+			normalizeSessionFolders([
+				{ id: " folder_work ", name: " Work  stuff " },
+				{ id: "folder_work", name: "Duplicate id" },
+				{ id: "folder_2", name: 42 },
+				"string",
+			]),
+		).toEqual([{ id: "folder_work", name: "Work stuff" }]);
+		expect(normalizeSessionFolders(null)).toEqual([]);
+		expect(normalizeSessionFolders({ folders: [] })).toEqual([]);
 	});
 
 	it("generates ids that do not collide with existing folders", () => {

@@ -212,6 +212,7 @@ import {
 	readSessionMessages,
 } from "./session-data/messages";
 import { searchWorkspaceFiles } from "./session-data/search";
+import { readSessionFolders, writeSessionFolders } from "./session-folders";
 import {
 	getCommitDetails,
 	getCommitFileDiff,
@@ -2963,6 +2964,19 @@ export async function handleCommand(
 			}
 		}
 		return getMobileAccessInfo();
+	}
+
+	// ── Sidebar folders (shared by the desktop window and paired devices) ──
+	if (command === "get_session_folders") {
+		return { folders: readSessionFolders() };
+	}
+	if (command === "set_session_folders") {
+		if (!options?.connection?.data?.canApproveTools) {
+			throw new Error(
+				"changing session folders requires a trusted desktop connection",
+			);
+		}
+		return { folders: writeSessionFolders(args?.folders) };
 	}
 
 	// ── Session import from other coding tools ────────────────────────

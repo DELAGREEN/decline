@@ -3,10 +3,15 @@ import type { SessionThread } from "@/hooks/use-session-history";
 /**
  * Sidebar folders: user-named buckets sessions can be dragged into.
  *
- * The folder list (ids + names) lives in this client's webview profile next to
- * the sidebar sort mode, and only the assignment is persisted per session — in
- * session metadata under `folder` (see FOLDER_METADATA_KEY), so moving a
- * session writes through the same Hub command a pin does.
+ * The folder list (ids + names) is shared by every client of this desktop
+ * install: the sidecar persists it in `<data dir>/settings/session-folders.json`
+ * (`get_session_folders` / `set_session_folders`), because the phone/browser
+ * client has its own origin and therefore its own `localStorage`. The local
+ * profile (`SESSION_FOLDERS_STORAGE_KEY`) is kept as a cache and as the source
+ * for the one-time migration of a list created before the list was shared.
+ * Only the assignment is persisted per session — in session metadata under
+ * `folder` (see FOLDER_METADATA_KEY), so moving a session writes through the
+ * same Hub command a pin does.
  */
 export const SESSION_FOLDERS_STORAGE_KEY = "cline.code.session-folders.v1";
 
@@ -20,25 +25,14 @@ function normalizeFolderName(value: string): string {
 	return value.replace(/\s+/g, " ").trim();
 }
 
-/** Parses the stored folder list, dropping anything malformed or duplicated. */
-export function parseSessionFolders(
-	raw: string | null | undefined,
-): SessionFolder[] {
-	if (!raw) {
-		return [];
-	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw);
-	} catch {
-		return [];
-	}
-	if (!Array.isArray(parsed)) {
+/** Parses any folder list payload, dropping malformed or duplicated entries. */
+export function normalizeSessionFolders(value: unknown): SessionFolder[] {
+	if (!Array.isArray(value)) {
 		return [];
 	}
 	const seen = new Set<string>();
 	const folders: SessionFolder[] = [];
-	for (const entry of parsed) {
+	for (const entry of value) {
 		if (!entry || typeof entry !== "object") {
 			continue;
 		}
@@ -55,6 +49,22 @@ export function parseSessionFolders(
 		folders.push({ id: trimmedId, name: trimmedName });
 	}
 	return folders;
+}
+
+/** Parses the stored folder list, dropping anything malformed or duplicated. */
+export function parseSessionFolders(
+	raw: string | null | undefined,
+): SessionFolder[] {
+	if (!raw) {
+		return [];
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return [];
+	}
+	return normalizeSessionFolders(parsed);
 }
 
 export function readSessionFoldersFromWindow(): SessionFolder[] {

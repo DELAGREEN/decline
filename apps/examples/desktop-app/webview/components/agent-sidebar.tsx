@@ -130,6 +130,7 @@ import {
 import {
 	createFolderId,
 	nextFolderName,
+	normalizeSessionFolders,
 	partitionThreadsByFolder,
 	readSessionFoldersFromWindow,
 	type SessionFolder,
@@ -497,10 +498,73 @@ export function AgentSidebar({
 		setSortMode(readSidebarSortModeFromWindow());
 	}, []);
 	// Same deferred read as the sort mode: the page is pre-rendered without
-	// access to the profile, so folders load after mount.
+	// access to the profile, so folders load after mount. The authoritative
+	// list lives in the sidecar profile (`get_session_folders`), so a paired
+	// phone/browser - which has its own `localStorage` - sees the same folders;
+	// the local copy is a cache and the source for migrating a list created
+	// while folders were window-local.
 	const [folders, setFolders] = useState<SessionFolder[]>([]);
 	useEffect(() => {
-		setFolders(readSessionFoldersFromWindow());
+		const local = readSessionFoldersFromWindow();
+		setFolders(local);
+		let cancelled = false;
+		void (async () => {
+			try {
+				const result = await desktopClient.invoke<{ folders?: unknown }>(
+					"get_session_folders",
+					{},
+				);
+				if (cancelled) {
+					return;
+				}
+				const shared = normalizeSessionFolders(result?.folders);
+				if (shared.length > 0) {
+					setFolders(shared);
+					writeSessionFoldersToWindow(shared);
+					return;
+				}
+				if (local.length > 0) {
+					// First run after the list became shared: publish the
+					// window-local folders so the other clients get them too.
+					await desktopClient.invoke("set_session_folders", {
+						folders: local,
+					});
+				}
+			} catch {
+				// Keep the cached list when the sidecar cannot answer.
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+	// Folders can be edited from another client (the paired phone); refetch the
+	// shared list whenever this window regains focus so both stay in sync.
+	useEffect(() => {
+		const refreshSharedFolders = () => {
+			void (async () => {
+				try {
+					const result = await desktopClient.invoke<{ folders?: unknown }>(
+						"get_session_folders",
+						{},
+					);
+					const shared = normalizeSessionFolders(result?.folders);
+					if (shared.length === 0) {
+						return;
+					}
+					writeSessionFoldersToWindow(shared);
+					setFolders((current) =>
+						JSON.stringify(current) === JSON.stringify(shared)
+							? current
+							: shared,
+					);
+				} catch {
+					// Keep the current list when the sidecar cannot answer.
+				}
+			})();
+		};
+		window.addEventListener("focus", refreshSharedFolders);
+		return () => window.removeEventListener("focus", refreshSharedFolders);
 	}, []);
 	const [showMoreCount, setShowMoreCount] = useState(
 		INITIAL_VISIBLE_THREAD_COUNT,
@@ -679,6 +743,11 @@ export function AgentSidebar({
 	const updateFolders = useCallback((next: SessionFolder[]) => {
 		setFolders(next);
 		writeSessionFoldersToWindow(next);
+		// Share the list with the other clients of this desktop install (the
+		// paired phone/browser has its own localStorage).
+		void desktopClient
+			.invoke("set_session_folders", { folders: next })
+			.catch(() => undefined);
 	}, []);
 	// Enter commits the draft input and unmounts it; the blur that follows must
 	// not create the same folder twice.

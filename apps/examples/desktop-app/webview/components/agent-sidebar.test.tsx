@@ -1825,4 +1825,77 @@ describe("AgentSidebar session folders", () => {
 			expect(setThreadFolder).toHaveBeenCalledWith(foldered.id, null);
 		});
 	});
+
+	it("shows folders shared by the desktop when the local profile is empty", async () => {
+		// A paired phone/browser has its own localStorage: the folder list must
+		// come from the desktop profile, not from the window-local cache.
+		invoke.mockImplementation(async (command: string) => {
+			if (command === "get_session_folders") {
+				return { folders: [{ id: "folder_work", name: "Work" }] };
+			}
+			throw new Error(`unexpected command ${command}`);
+		});
+		const foldered = { ...makeThread("alpha", 1), folder: "folder_work" };
+		await renderSidebar([foldered]);
+
+		const list = await vi.waitFor(() => {
+			const node = container.querySelector(
+				'[data-session-folder-list="folder_work"]',
+			);
+			expect(node).not.toBeNull();
+			return node as Element;
+		});
+		expect(
+			container.querySelector('[data-session-folder="folder_work"]')
+				?.textContent,
+		).toContain("Work");
+		expect(list.textContent).toContain(foldered.title);
+		// The shared list is mirrored into the local cache for the next render.
+		expect(storedFolders()).toEqual([{ id: "folder_work", name: "Work" }]);
+	});
+
+	it("shares a new folder with the desktop profile", async () => {
+		const shared: unknown[] = [];
+		invoke.mockImplementation(
+			async (command: string, args?: { folders?: unknown }) => {
+				if (command === "get_session_folders") {
+					return { folders: shared };
+				}
+				if (command === "set_session_folders") {
+					shared.splice(0, shared.length, ...(args?.folders as unknown[]));
+					return { folders: args?.folders };
+				}
+				throw new Error(`unexpected command ${command}`);
+			},
+		);
+		await renderSidebar([makeThread("alpha", 1)]);
+
+		await click(
+			container.querySelector('[aria-label="New folder"]') as Element,
+		);
+		const input = await vi.waitFor(() => {
+			const field = container.querySelector<HTMLInputElement>(
+				'input[aria-label="Folder name"]',
+			);
+			expect(field).not.toBeNull();
+			return field as HTMLInputElement;
+		});
+		await act(async () => {
+			const setter = Object.getOwnPropertyDescriptor(
+				HTMLInputElement.prototype,
+				"value",
+			)?.set;
+			setter?.call(input, "Work");
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => {
+			input.dispatchEvent(
+				new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+			);
+		});
+
+		await vi.waitFor(() => {
+			expect(shared).toEqual([{ id: storedFolders()[0]?.id, name: "Work" }]);
+		});
+	});
 });

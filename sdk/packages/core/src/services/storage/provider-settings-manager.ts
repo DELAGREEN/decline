@@ -240,6 +240,15 @@ export class ProviderSettingsManager {
 				? providerId
 				: previous.lastUsedProvider,
 		};
+		// Saving settings enables the provider again: it must no longer be kept
+		// out of the legacy migration's candidates.
+		if (previous.disabledProviders?.includes(providerId)) {
+			const remaining = previous.disabledProviders.filter(
+				(id) => id !== providerId,
+			);
+			if (remaining.length > 0) next.disabledProviders = remaining;
+			else delete next.disabledProviders;
+		}
 		this.write(next);
 		const prevClineAuth = previous.providers["cline"]?.settings?.auth;
 		const nextClineAuth =

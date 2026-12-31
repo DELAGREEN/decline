@@ -2451,6 +2451,27 @@ describe("saveLocalProviderSettings", () => {
 		expect(result.enabled).toBe(false);
 		expect(manager.getProviderSettings("test-provider")).toBeUndefined();
 		expect(manager.getVoiceInputSettings()).toBeUndefined();
+		// The legacy import re-seeds any provider missing from providers.json,
+		// so the disconnect has to be recorded or it lasts until the next read.
+		expect(manager.read().disabledProviders).toEqual(["test-provider"]);
+	});
+
+	it("connecting a provider again clears the disconnect marker", async () => {
+		await saveLocalProviderSettings(manager, {
+			providerId: "test-provider",
+			enabled: false,
+		});
+		expect(manager.read().disabledProviders).toEqual(["test-provider"]);
+
+		await saveLocalProviderSettings(manager, {
+			providerId: "test-provider",
+			apiKey: "new-key",
+		});
+
+		expect(manager.read().disabledProviders).toBeUndefined();
+		expect(manager.getProviderSettings("test-provider")?.apiKey).toBe(
+			"new-key",
+		);
 	});
 
 	it("updates apiKey", async () => {

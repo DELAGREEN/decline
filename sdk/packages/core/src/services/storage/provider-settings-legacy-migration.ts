@@ -976,6 +976,11 @@ export function migrateLegacyProviderSettings(
 	// Everything this function does not own has to survive the rewrite.
 	next.modes = existing.modes;
 	next.repairs = existing.repairs;
+	next.disabledProviders = existing.disabledProviders;
+	// Providers the user disconnected (their entry was removed on purpose) stay
+	// out of the seeding below: globalState.json and secrets.json stay on disk
+	// forever, so without this the migration would re-add them on every launch.
+	const disabledProviders = new Set(existing.disabledProviders ?? []);
 	const now = new Date().toISOString();
 	let addedProviderCount = 0;
 	const modelsPath = join(
@@ -987,7 +992,7 @@ export function migrateLegacyProviderSettings(
 
 	for (const legacyProviderId of candidates) {
 		const providerId = resolveMigratedProviderId(legacyProviderId);
-		if (next.providers[providerId]) {
+		if (next.providers[providerId] || disabledProviders.has(providerId)) {
 			continue;
 		}
 		// A provider selected only in the non-current mode must be read through

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import * as LlmsModels from "@cline/llms";
 import { afterEach, describe, expect, it } from "vitest";
+import { saveLocalProviderSettings } from "../providers/local-provider-service";
 import {
 	type LegacyClineUserInfo,
 	migrateLegacyProviderSettings,
@@ -741,6 +742,63 @@ describe("migrateLegacyProviderSettings", () => {
 				},
 			},
 		});
+	});
+
+	it("does not re-seed a provider the user disconnected", async () => {
+		const tempDir = mkdtempSync(
+			path.join(os.tmpdir(), "core-legacy-provider-"),
+		);
+		tempDirs.push(tempDir);
+		const providersPath = path.join(tempDir, "settings", "providers.json");
+		writeFileSync(
+			path.join(tempDir, "globalState.json"),
+			JSON.stringify(
+				{
+					mode: "act",
+					actModeApiProvider: "openai",
+					actModeOpenAiModelId: "gpt-oss-120b",
+					openAiBaseUrl: "https://gateway.example.invalid/v1",
+				},
+				null,
+				2,
+			),
+		);
+		writeFileSync(
+			path.join(tempDir, "secrets.json"),
+			JSON.stringify({ openAiApiKey: "legacy-openai-compatible-key" }, null, 2),
+		);
+
+		// Constructing a manager runs the legacy import and seeds the provider —
+		// the same way every hub/sidecar process does on startup.
+		const manager = new ProviderSettingsManager({ filePath: providersPath });
+		expect(manager.getProviderSettings("openai-compatible")).toBeDefined();
+
+		// Settings → Providers → Disconnect.
+		await saveLocalProviderSettings(manager, {
+			providerId: "openai-compatible",
+			enabled: false,
+		});
+		expect(manager.getProviderSettings("openai-compatible")).toBeUndefined();
+
+		// The next manager construction imports the legacy state again; the
+		// disconnected provider has to stay out of `providers`.
+		const reopened = new ProviderSettingsManager({ filePath: providersPath });
+		expect(reopened.getProviderSettings("openai-compatible")).toBeUndefined();
+		expect(reopened.read().providers["openai-compatible"]).toBeUndefined();
+		expect(reopened.read().disabledProviders).toEqual(["openai-compatible"]);
+
+		// Connecting again (saving settings) takes the provider off the list, so
+		// a later import may seed it once more.
+		await saveLocalProviderSettings(reopened, {
+			providerId: "openai-compatible",
+			apiKey: "typed-key",
+			baseUrl: "https://gateway.example.invalid/v1",
+			model: "gpt-oss-120b",
+		});
+		expect(reopened.read().disabledProviders).toBeUndefined();
+		expect(reopened.getProviderSettings("openai-compatible")?.apiKey).toBe(
+			"typed-key",
+		);
 	});
 
 	it("carries legacy OpenAI-compatible model-info overrides into the seeded models.json entry", () => {

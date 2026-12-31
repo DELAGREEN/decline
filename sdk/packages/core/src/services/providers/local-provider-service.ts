@@ -43,7 +43,10 @@ import {
 	type ProviderSettings,
 	toProviderConfig,
 } from "../../services/llms/provider-settings";
-import type { ProviderTokenSource } from "../../types/provider-settings";
+import type {
+	ProviderTokenSource,
+	StoredProviderSettings,
+} from "../../types/provider-settings";
 import type { ProviderSettingsManager } from "../storage/provider-settings-manager";
 import {
 	type ModelCapabilityOverride,
@@ -461,8 +464,28 @@ function removeProviderFromSettingsState(
 		delete state.modes.voiceInput;
 		mutated = true;
 	}
+	if (markProviderDisabled(state, providerId)) {
+		mutated = true;
+	}
 	if (mutated) manager.write(state);
 	LlmsModels.unregisterProvider(providerId);
+}
+
+/**
+ * Keeps a provider the user disconnected out of the legacy migration's
+ * candidates. That migration runs on every `ProviderSettingsManager`
+ * construction and re-seeds every candidate provider missing from
+ * `providers` from `globalState.json` / `secrets.json`, which are still on
+ * disk — without this marker "Disconnect" was undone by the next read.
+ */
+function markProviderDisabled(
+	state: StoredProviderSettings,
+	providerId: string,
+): boolean {
+	const disabled = state.disabledProviders ?? [];
+	if (disabled.includes(providerId)) return false;
+	state.disabledProviders = [...disabled, providerId];
+	return true;
 }
 
 // Provider-service mutations share one queue per file, including across manager
@@ -1384,6 +1407,9 @@ async function saveLocalProviderSettingsUnlocked(
 		if (state.modes.voiceInput?.providerId === providerId) {
 			delete state.modes.voiceInput;
 		}
+		// Disconnecting has to survive the legacy migration, which would
+		// otherwise seed the provider straight back on the next read.
+		markProviderDisabled(state, providerId);
 		manager.write(state);
 		return { providerId, enabled: false, settingsPath: manager.getFilePath() };
 	}

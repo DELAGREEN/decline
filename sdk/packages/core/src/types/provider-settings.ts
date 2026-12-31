@@ -54,6 +54,16 @@ export interface StoredProviderSettings {
 	lastUsedProvider?: string;
 	modes: StoredProviderModes;
 	repairs?: StoredProviderRepairs;
+	/**
+	 * Providers the user disconnected (Settings → Providers → Disconnect). Their
+	 * entry is removed from `providers`, and this list keeps the legacy
+	 * migration from seeding it back: that migration reads globalState.json and
+	 * secrets.json, which stay on disk forever, and re-adds every candidate
+	 * provider that is missing from `providers` on each manager construction —
+	 * so without the marker "Disconnect" was undone by the next read.
+	 * Saving settings for the provider (Connect) drops it from the list.
+	 */
+	disabledProviders?: string[];
 	providers: Record<string, StoredProviderSettingsEntry>;
 }
 
@@ -80,6 +90,7 @@ export const StoredProviderSettingsSchema: z.ZodType<StoredProviderSettings> =
 		lastUsedProvider: z.string().min(1).optional(),
 		modes: StoredProviderModesSchema.default({}),
 		repairs: StoredProviderRepairsSchema.optional(),
+		disabledProviders: z.array(z.string().min(1)).optional(),
 		providers: z.record(z.string(), StoredProviderSettingsEntrySchema),
 	});
 

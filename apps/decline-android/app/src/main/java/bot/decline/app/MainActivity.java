@@ -1,0 +1,388 @@
+package bot.decline.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.net.http.SslError;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.SslErrorHandler;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/**
+ * Decline for Android: a thin WebView client for the Decline desktop's mobile
+ * web page (Settings -> Mobile access on the desktop gives a pairing link).
+ *
+ * The agent keeps running on the desktop; this app is the control surface.
+ * Features that matter on a phone: the pairing link is remembered, pasted
+ * from the clipboard or received via "Share -> Decline"; the self-signed
+ * HTTPS certificate can be accepted per session with a confirmation; file
+ * inputs (attachments) open the system picker; the back button walks the
+ * WebView history.
+ */
+public class MainActivity extends Activity {
+
+    private static final String PREFS = "decline";
+    private static final String KEY_URL = "pairing_url";
+    private static final int REQUEST_FILE = 1001;
+
+    private WebView webView;
+    private EditText urlInput;
+    private String pairingHost;
+    private String currentUrl;
+    private ValueCallback<Uri[]> fileCallback;
+    private AlertDialog sslDialog;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        String fromIntent = readUrlFromIntent(getIntent());
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String saved = prefs.getString(KEY_URL, null);
+        String initial = fromIntent != null ? fromIntent : saved;
+        if (initial != null && !initial.isEmpty()) {
+            connect(initial);
+        } else {
+            showConnect(null);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String fromIntent = readUrlFromIntent(intent);
+        if (fromIntent != null) {
+            connect(fromIntent);
+        }
+    }
+
+    /** A pairing link handed to us by "Share -> Decline" (text/plain). */
+    private String readUrlFromIntent(Intent intent) {
+        if (intent == null) return null;
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (text == null) return null;
+            for (String part : text.trim().split("\\s+")) {
+                if (part.startsWith("http://") || part.startsWith("https://")) {
+                    return part;
+                }
+            }
+            return null;
+        }
+        Uri data = intent.getData();
+        return data != null ? data.toString() : null;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    // ---------------------------------------------------------------- connect
+
+    /** The pairing screen: paste a link, connect, remember it. */
+    private void showConnect(String prefill) {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+        TextView title = new TextView(this);
+        title.setText(R.string.app_name);
+        title.setTextSize(28f);
+        title.setGravity(Gravity.CENTER);
+        root.addView(title);
+
+        TextView hint = new TextView(this);
+        hint.setText(R.string.connect_hint);
+        hint.setTextSize(15f);
+        hint.setPadding(0, dp(12), 0, dp(16));
+        root.addView(hint);
+
+        urlInput = new EditText(this);
+        urlInput.setHint(R.string.connect_url_hint);
+        urlInput.setInputType(
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        urlInput.setSingleLine(true);
+        if (prefill != null) {
+            urlInput.setText(prefill);
+        } else if (currentUrl != null) {
+            urlInput.setText(currentUrl);
+        }
+        root.addView(urlInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button paste = new Button(this);
+        paste.setText(R.string.paste_button);
+        paste.setOnClickListener(v -> pasteFromClipboard());
+        root.addView(paste, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button connect = new Button(this);
+        connect.setText(R.string.connect_button);
+        connect.setOnClickListener(v -> {
+            String raw = urlInput.getText().toString().trim();
+            if (raw.isEmpty()) {
+                Toast.makeText(this, R.string.connect_invalid, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            connect(raw);
+        });
+        root.addView(connect, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        setContentView(root);
+    }
+
+    private void pasteFromClipboard() {
+        ClipboardManager clipboard =
+                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null || !clipboard.hasPrimaryClip()) {
+            Toast.makeText(this, R.string.paste_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            Toast.makeText(this, R.string.paste_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        if (text == null || text.length() == 0) {
+            Toast.makeText(this, R.string.paste_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String value = text.toString().trim();
+        for (String part : value.split("\\s+")) {
+            if (part.startsWith("http://") || part.startsWith("https://")) {
+                value = part;
+                break;
+            }
+        }
+        if (urlInput != null) {
+            urlInput.setText(value);
+            urlInput.setSelection(value.length());
+        }
+    }
+
+    private void connect(String raw) {
+        String url = normalizeUrl(raw);
+        Uri uri = Uri.parse(url);
+        if (uri.getHost() == null) {
+            Toast.makeText(this, R.string.connect_invalid, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pairingHost = uri.getHost();
+        currentUrl = url;
+        getSharedPreferences(PREFS, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_URL, url)
+                .apply();
+        ensureWebView();
+        setContentView(webView);
+        webView.loadUrl(url);
+    }
+
+    private String normalizeUrl(String raw) {
+        String url = raw.trim();
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            url = "http://" + url;
+        }
+        return url;
+    }
+
+    // ---------------------------------------------------------------- webview
+
+    private void ensureWebView() {
+        if (webView != null) return;
+        WebView.setWebContentsDebuggingEnabled(true);
+        webView = new WebView(this);
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(true);
+        settings.setSupportZoom(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        settings.setUserAgentString(settings.getUserAgentString() + " DeclineAndroid/1.0");
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(webView, true);
+        webView.setWebViewClient(new DeclineWebViewClient());
+        webView.setWebChromeClient(new DeclineWebChromeClient());
+    }
+
+    /** Links to other hosts open in the browser; the paired host stays here. */
+    private boolean handleUri(Uri uri) {
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme();
+        if (("http".equals(scheme) || "https".equals(scheme))
+                && pairingHost != null
+                && pairingHost.equalsIgnoreCase(uri.getHost())) {
+            return false;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (Exception ignored) {
+            // No handler for the scheme on this device.
+        }
+        return true;
+    }
+
+    private class DeclineWebViewClient extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return handleUri(request.getUrl());
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            currentUrl = url;
+        }
+
+        @Override
+        public void onReceivedError(
+                WebView view, WebResourceRequest request, WebResourceError error) {
+            if (request.isForMainFrame()) {
+                Toast.makeText(MainActivity.this, R.string.load_error, Toast.LENGTH_SHORT).show();
+            }
+        }
+
+        @Override
+        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+            // Self-signed local certificate: ask once per navigation. Installing
+            // the Decline CA on the phone avoids this dialog entirely.
+            if (sslDialog != null && sslDialog.isShowing()) {
+                handler.cancel();
+                return;
+            }
+            String url = error.getUrl() == null ? "" : error.getUrl();
+            sslDialog = new AlertDialog.Builder(MainActivity.this)
+                    .setTitle(R.string.ssl_title)
+                    .setMessage(getString(R.string.ssl_message, url))
+                    .setPositiveButton(R.string.ssl_proceed, (dialog, which) -> handler.proceed())
+                    .setNegativeButton(R.string.ssl_cancel, (dialog, which) -> handler.cancel())
+                    .setOnCancelListener(dialog -> handler.cancel())
+                    .show();
+        }
+    }
+
+    private class DeclineWebChromeClient extends WebChromeClient {
+        @Override
+        public boolean onShowFileChooser(
+                WebView view,
+                ValueCallback<Uri[]> callback,
+                FileChooserParams params) {
+            if (fileCallback != null) {
+                fileCallback.onReceiveValue(null);
+            }
+            fileCallback = callback;
+            Intent intent = params.createIntent();
+            if (intent == null) {
+                intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+            }
+            try {
+                startActivityForResult(intent, REQUEST_FILE);
+                return true;
+            } catch (Exception error) {
+                fileCallback = null;
+                return false;
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_FILE && fileCallback != null) {
+            fileCallback.onReceiveValue(
+                    WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+            fileCallback = null;
+        }
+    }
+
+    // ------------------------------------------------------------------- menu
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(Menu.NONE, 1, Menu.NONE, R.string.menu_refresh);
+        menu.add(Menu.NONE, 2, Menu.NONE, R.string.menu_address);
+        menu.add(Menu.NONE, 3, Menu.NONE, R.string.menu_browser);
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        switch (item.getItemId()) {
+            case 1:
+                if (webView != null) {
+                    webView.reload();
+                }
+                return true;
+            case 2:
+                showConnect(currentUrl);
+                return true;
+            case 3:
+                if (currentUrl != null) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)));
+                    } catch (Exception ignored) {
+                        // No browser installed.
+                    }
+                }
+                return true;
+            default:
+                return super.onOptionsItemSelected(item);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (sslDialog != null) {
+            sslDialog.dismiss();
+            sslDialog = null;
+        }
+        if (webView != null) {
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+}

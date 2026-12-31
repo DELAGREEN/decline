@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- A plain downward arrow ("decline") in the app's light foreground. -->
+    <path
+        android:fillColor="#F2F3F5"
+        android:pathData="M50,26h8v26h14L54,78 36,52h14z" />
+</vector>

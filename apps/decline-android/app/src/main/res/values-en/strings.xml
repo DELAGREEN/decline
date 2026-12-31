@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Decline</string>
+    <string name="connect_hint">Paste the pairing link from Decline on the computer: Settings → Mobile access.</string>
+    <string name="connect_url_hint">http://192.168.1.5:3126/?token=…</string>
+    <string name="connect_button">Connect</string>
+    <string name="paste_button">Paste from clipboard</string>
+    <string name="paste_empty">No link in the clipboard</string>
+    <string name="connect_invalid">That does not look like a Decline link</string>
+    <string name="menu_refresh">Refresh</string>
+    <string name="menu_address">Pairing address</string>
+    <string name="menu_browser">Open in browser</string>
+    <string name="ssl_title">Certificate not trusted</string>
+    <string name="ssl_message">This app does not trust the certificate of that address.\n\nIf it is the self-signed Decline certificate from your computer you can continue. Better: install the Decline root certificate once (Settings → Security → Encryption &amp; credentials → Install a certificate → CA certificate) and reopen the page.\n\n%1$s</string>
+    <string name="ssl_proceed">Continue</string>
+    <string name="ssl_cancel">Cancel</string>
+    <string name="load_error">Could not load the page</string>
+</resources>

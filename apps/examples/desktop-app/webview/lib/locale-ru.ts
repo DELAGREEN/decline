@@ -969,6 +969,11 @@ export const RU_STRINGS: Record<string, string> = {
 		"В этой установке отсутствует сборка веб-интерфейса, поэтому страницу пока нельзя отдать.",
 	"Anyone who opens a pairing link can control Decline (including running tools) while the app is running. Enable this only on networks you trust.":
 		"Любой, кто откроет ссылку сопряжения, сможет управлять Decline (включая запуск инструментов), пока приложение запущено. Включайте это только в доверенных сетях.",
+	"Serve over HTTPS": "Подавать по HTTPS",
+	"Encrypts the connection with a certificate made on this computer. Browsers then treat the page as secure: notifications, clipboard and installing it as an app work.":
+		"Шифрует соединение сертификатом, созданным на этом компьютере. Тогда браузер считает страницу защищённой: работают уведомления, буфер обмена и установка как приложения.",
+	"The phone has to trust the local Decline certificate once. Open the link below and install the downloaded file (Android: Settings → Security → Encryption & credentials → Install a certificate → CA certificate).":
+		"Телефону нужно один раз довериться локальному сертификату Decline. Откройте ссылку ниже и установите скачанный файл (Android: Настройки → Безопасность → Шифрование и учётные данные → Установить сертификат → Сертификат ЦС).",
 };
 
 /**

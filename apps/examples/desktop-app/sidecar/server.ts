@@ -14,9 +14,15 @@ import { fetchMarketplaceCatalog } from "./marketplace";
 import { cancelMcpOAuthAuthorizationsForOwner } from "./mcp-oauth";
 import {
 	isLanExposed,
+	readMobileAccessSettings,
 	resolveMobileWebConfig,
 	setRuntimeLanExposed,
+	setRuntimeTlsActive,
 } from "./mobile-access";
+import {
+	ensureMobileTlsMaterial,
+	readMobileCaCertificatePem,
+} from "./mobile-tls";
 import { createMobileWebHandler, type MobileWebOptions } from "./mobile-web";
 import { cancelProviderOAuthLoginsForOwner } from "./oauth-login";
 import {
@@ -24,6 +30,7 @@ import {
 	SIDECAR_HOST,
 	SIDECAR_MODE,
 	SIDECAR_PORT,
+	SIDECAR_TLS_PORT,
 	type SidecarContext,
 	type SidecarWebSocketClient,
 } from "./types";
@@ -226,6 +233,15 @@ export type SidecarServerHandle = {
 	 * the settings API keeps reporting the old state.
 	 */
 	setLanExposed: (exposed: boolean) => Promise<boolean>;
+	/**
+	 * Starts/stops the HTTPS listener the paired-device page is served from
+	 * (Settings -> Mobile access -> HTTPS). The plain HTTP listener stays up:
+	 * the desktop webview talks to loopback on it. Returns false when the
+	 * certificate cannot be created or the port cannot be bound.
+	 */
+	setTlsEnabled: (enabled: boolean) => Promise<boolean>;
+	/** True while the HTTPS listener is accepting connections. */
+	isTlsActive: () => boolean;
 };
 
 export function startServer(
@@ -242,10 +258,12 @@ export function startServer(
 	const runtime = BunRuntime;
 
 	const wsHandler = createWebSocketHandler(ctx);
+	type TlsMaterial = { cert: string; key: string };
 	const bind = (
 		hostname: string,
 		port: number,
 		lanExposed: boolean,
+		tls?: TlsMaterial,
 	): SidecarHttpServer =>
 		runtime.serve({
 			hostname,
@@ -261,6 +279,7 @@ export function startServer(
 				lanExposed,
 			),
 			websocket: wsHandler,
+			...(tls ? { tls } : {}),
 		}) as SidecarHttpServer;
 
 	let server: SidecarHttpServer | undefined;
@@ -316,6 +335,60 @@ export function startServer(
 		}
 	};
 
+	// HTTPS listener for the paired-device page. It runs on its own port
+	// beside the plain HTTP one: the desktop webview keeps its loopback
+	// transport (which must not become a self-signed TLS endpoint).
+	let tlsServer: SidecarHttpServer | undefined;
+	let tlsActive = false;
+	const startTls = (): boolean => {
+		if (tlsServer) return true;
+		try {
+			const material = ensureMobileTlsMaterial();
+			tlsServer = bind("0.0.0.0", SIDECAR_TLS_PORT, true, {
+				cert: material.serverCertPem,
+				key: material.serverKeyPem,
+			});
+			tlsActive = true;
+			setRuntimeTlsActive(true);
+			return true;
+		} catch (error) {
+			lastError = error;
+			tlsActive = false;
+			setRuntimeTlsActive(false);
+			return false;
+		}
+	};
+	const stopTls = (): void => {
+		try {
+			tlsServer?.stop?.(false);
+		} catch {
+			// The listener may already be gone.
+		}
+		tlsServer = undefined;
+		tlsActive = false;
+		setRuntimeTlsActive(false);
+	};
+
+	let tlsSwitching: Promise<boolean> = Promise.resolve(true);
+	const performTlsSwitch = async (enabled: boolean): Promise<boolean> => {
+		if (!enabled) {
+			stopTls();
+			return true;
+		}
+		return startTls();
+	};
+
+	// The launch-time state: the profile's persisted setting decides whether
+	// the HTTPS listener comes up with the sidecar.
+	const initialSettings = readMobileAccessSettings();
+	if (initialSettings.enabled && initialSettings.tls) {
+		if (!startTls()) {
+			ctx.logger?.error?.("Mobile HTTPS listener failed to start", {
+				error: lastError,
+			});
+		}
+	}
+
 	return {
 		port,
 		approvalToken,
@@ -326,6 +399,14 @@ export function startServer(
 				() => performRebind(exposed),
 			);
 			return rebinding;
+		},
+		isTlsActive: () => tlsActive,
+		setTlsEnabled: (enabled: boolean) => {
+			tlsSwitching = tlsSwitching.then(
+				() => performTlsSwitch(enabled),
+				() => performTlsSwitch(enabled),
+			);
+			return tlsSwitching;
 		},
 	};
 }
@@ -360,6 +441,26 @@ export function createFetchHandler(
 				}),
 				{ headers: jsonHeaders(req) },
 			);
+		}
+
+		// The local CA certificate the HTTPS listener is signed with: a phone
+		// installs it once to trust `https://<desktop>:<tls port>`. Public
+		// material (no secret, no session data), so it is served without a
+		// pairing token — the device needs it before it can trust the page.
+		if (
+			(url.pathname === "/ca.crt" || url.pathname === "/ca.pem") &&
+			(req.method === "GET" || req.method === "HEAD")
+		) {
+			const pem = readMobileCaCertificatePem();
+			if (pem) {
+				return new Response(req.method === "HEAD" ? null : pem, {
+					headers: {
+						"content-type": "application/x-x509-ca-cert",
+						"content-disposition": 'attachment; filename="decline-ca.crt"',
+						"cache-control": "no-store",
+					},
+				});
+			}
 		}
 
 		if (url.pathname === "/transport") {

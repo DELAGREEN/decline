@@ -229,8 +229,12 @@ export function createMobileWebHandler(
 					: "public, max-age=300",
 		};
 		if (isHtml && mobileTokenMatches(queryToken ?? undefined, options.token)) {
+			// `Secure` on the HTTPS listener so the cookie never leaks over a
+			// plain-HTTP hop; the loopback/HTTP listener keeps it plain (the
+			// `adb reverse` flow is not TLS).
+			const secure = url.protocol === "https:" ? "; Secure" : "";
 			headers["set-cookie"] =
-				`${MOBILE_TOKEN_COOKIE}=${encodeURIComponent(options.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${MOBILE_COOKIE_MAX_AGE_SECONDS}`;
+				`${MOBILE_TOKEN_COOKIE}=${encodeURIComponent(options.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${MOBILE_COOKIE_MAX_AGE_SECONDS}${secure}`;
 		}
 
 		return new Response(req.method === "HEAD" ? null : body, {

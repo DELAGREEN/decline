@@ -185,6 +185,11 @@ export type SidecarContext = {
 	 * `index.ts` from the `startServer` handle.
 	 */
 	setSidecarLanExposed?: (exposed: boolean) => Promise<boolean>;
+	/**
+	 * Starts/stops the HTTPS listener the mobile web client is served from
+	 * when TLS is enabled (Settings -> Mobile access -> HTTPS).
+	 */
+	setSidecarTlsEnabled?: (enabled: boolean) => Promise<boolean>;
 };
 export type BunRuntimeApi = {
 	serve: (options: unknown) => { port: number; stop?: () => void };
@@ -193,6 +198,11 @@ export type BunRuntimeApi = {
 export const BunRuntime = (globalThis as { Bun?: BunRuntimeApi }).Bun;
 
 export const SIDECAR_PORT = Number(process.env.CLINE_SIDECAR_PORT) || 3126;
+// The HTTPS listener for the mobile web client runs beside the plain HTTP one
+// (the desktop webview keeps talking to 127.0.0.1:SIDECAR_PORT, which must not
+// switch to a self-signed TLS endpoint).
+export const SIDECAR_TLS_PORT =
+	Number(process.env.CLINE_SIDECAR_TLS_PORT) || SIDECAR_PORT + 1;
 // Loopback-only by default. Set CLINE_SIDECAR_HOST=0.0.0.0 to accept
 // connections from outside the local host (e.g. Docker port publishing).
 export const SIDECAR_HOST =

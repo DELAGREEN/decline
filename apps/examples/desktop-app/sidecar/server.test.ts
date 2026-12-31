@@ -6,6 +6,7 @@ import {
 	MAX_RECORDED_AUDIO_BASE64_BYTES,
 	MAX_RECORDED_AUDIO_BYTES,
 } from "../webview/lib/voice-input-limits";
+import { ensureMobileTlsMaterial } from "./mobile-tls";
 import { createFetchHandler, createWebSocketHandler } from "./server";
 import type { SidecarContext } from "./types";
 
@@ -472,5 +473,45 @@ describe("desktop error telemetry", () => {
 
 		expect(response?.status).toBe(403);
 		expect(capture).not.toHaveBeenCalled();
+	});
+});
+
+describe("local CA certificate download", () => {
+	it("serves the CA certificate without a pairing token once it exists", async () => {
+		const root = mkdtempSync(path.join(os.tmpdir(), "server-ca-test-"));
+		const previousDataDir = process.env.CLINE_DATA_DIR;
+		process.env.CLINE_DATA_DIR = root;
+		try {
+			const server = createTestServer();
+			const handler = createLanHandler();
+
+			// Nothing to serve before an HTTPS listener has created the CA.
+			const before = await handler(
+				new Request("http://192.168.1.5:3127/ca.crt"),
+				server,
+			);
+			expect(before?.status).toBe(404);
+
+			const material = ensureMobileTlsMaterial(["192.168.1.5"], "box");
+			const response = await handler(
+				new Request("http://192.168.1.5:3127/ca.crt"),
+				server,
+			);
+			expect(response?.status).toBe(200);
+			expect(response?.headers.get("content-type")).toBe(
+				"application/x-x509-ca-cert",
+			);
+			expect(response?.headers.get("content-disposition")).toContain(
+				"decline-ca.crt",
+			);
+			expect(await response?.text()).toBe(material.caPem);
+		} finally {
+			if (previousDataDir === undefined) {
+				delete process.env.CLINE_DATA_DIR;
+			} else {
+				process.env.CLINE_DATA_DIR = previousDataDir;
+			}
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

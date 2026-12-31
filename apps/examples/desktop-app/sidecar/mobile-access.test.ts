@@ -10,6 +10,7 @@ import {
 	readMobileAccessSettings,
 	resolveMobileWebConfig,
 	setRuntimeLanExposed,
+	setRuntimeTlsActive,
 	updateMobileAccessSettings,
 	writeMobileAccessSettings,
 } from "./mobile-access";
@@ -37,6 +38,7 @@ describe("mobile access settings", () => {
 		expect(readMobileAccessSettings()).toEqual({
 			enabled: false,
 			token: "",
+			tls: false,
 		});
 		expect(mobileAccessSettingsPath()).toBe(
 			path.join(root, "settings", "mobile-access.json"),
@@ -51,6 +53,7 @@ describe("mobile access settings", () => {
 		expect(readMobileAccessSettings()).toEqual({
 			enabled: true,
 			token: info.token,
+			tls: false,
 		});
 		expect(info.loopbackUrl).toContain(`?token=${info.token}`);
 	});
@@ -66,12 +69,34 @@ describe("mobile access settings", () => {
 	});
 
 	it("builds pairing links for the configured port", () => {
-		writeMobileAccessSettings({ enabled: true, token: "tok" });
+		writeMobileAccessSettings({ enabled: true, token: "tok", tls: false });
 		const info = getMobileAccessInfo();
 
 		expect(info.loopbackUrl).toBe(`http://127.0.0.1:${info.port}/?token=tok`);
 		for (const url of info.urls) {
 			expect(url).toMatch(/^http:\/\/\d+\.\d+\.\d+\.\d+:\d+\/\?token=tok$/);
+		}
+	});
+
+	it("switches the pairing links to https on the TLS port when TLS is on", () => {
+		writeMobileAccessSettings({ enabled: true, token: "tok", tls: true });
+		try {
+			setRuntimeTlsActive(true);
+			const info = getMobileAccessInfo();
+			expect(info.tls).toBe(true);
+			expect(info.tlsActive).toBe(true);
+			expect(info.tlsPort).toBe(info.port + 1);
+			expect(info.loopbackUrl).toBe(`http://127.0.0.1:${info.port}/?token=tok`);
+			for (const url of info.urls) {
+				expect(url).toBe(
+					`https://${new URL(url).hostname}:${info.tlsPort}/?token=tok`,
+				);
+			}
+			expect(info.caCertificateUrl).toMatch(
+				new RegExp(`^https://[0-9.]+:${info.tlsPort}/ca.crt$`),
+			);
+		} finally {
+			setRuntimeTlsActive(null);
 		}
 	});
 
@@ -103,7 +128,7 @@ describe("mobile access settings", () => {
 
 	it("resolves the web config from settings when the web dir is present", () => {
 		const webDir = path.join(root, "out");
-		writeMobileAccessSettings({ enabled: true, token: "tok" });
+		writeMobileAccessSettings({ enabled: true, token: "tok", tls: false });
 
 		expect(
 			resolveMobileWebConfig({ CLINE_SIDECAR_WEB_DIR: webDir }),

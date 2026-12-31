@@ -89,6 +89,33 @@ open; the runtime state is mirrored into `isLanExposed()` (an explicit host
 argument stays a pure check) so `get_mobile_access` reports the live bind. If
 the rebind fails the settings are rolled back and the command errors out.
 
+### HTTPS (TLS)
+
+Plain `http://` on the LAN is not a browser secure context: no notifications,
+no service worker / PWA install, no clipboard. *Settings → Mobile access →
+Serve over HTTPS* starts a **second listener** on `SIDECAR_PORT + 1`
+(`CLINE_SIDECAR_TLS_PORT`) bound to `0.0.0.0` with a self-signed certificate.
+The plain HTTP listener stays where it is — the desktop webview's loopback
+transport must not become a self-signed TLS endpoint.
+
+- `sidecar/mobile-tls.ts` runs `openssl` to create a local CA
+  (`CN=Decline Local CA`) and a leaf covering `localhost`, the host name and
+  every LAN IPv4 address, stored in `<data dir>/settings/mobile-tls/`
+  (`ca.crt/ca.key`, `server.crt/server.key`, `san.txt`). The CA is stable; the
+  leaf is reissued whenever the machine's addresses change (a new DHCP lease),
+  so a phone trusts it once.
+- `startServer` (`sidecar/server.ts`) exposes `setTlsEnabled`, wired to the
+  `tls` flag of `set_mobile_access`; the listener starts at launch when
+  `mobile-access.json` has `enabled: true, tls: true`. Settings are rolled back
+  when the certificate cannot be created or the port is busy.
+- `GET /ca.crt` serves the CA certificate (public material, no pairing token)
+  so the phone can install it: Android → *Settings → Security → Encryption &
+  credentials → Install a certificate → CA certificate*.
+- The pairing links switch to `https://<lan ip>:<tlsPort>/?token=…`, the
+  injected transport becomes `wss://`, and the pairing cookie gets `Secure`.
+- Without the CA installed the browser/WebView shows a certificate warning —
+  accepting it once works, but notifications and PWA install stay unavailable.
+
 How serving works:
 
 - The page is only served when opened as `http://<desktop>:<port>/?token=<token>`
@@ -177,6 +204,30 @@ Network checklist (Fedora):
   and over HTTPS (Tailscale Serve / reverse proxy), but not on plain
   `http://<lan-ip>`. The chat itself does not need them.
 
+## Android app (WebView client)
+
+`apps/decline-android/` is a small native Android client for the same mobile
+web page: a WebView wrapped in a pairing screen. It remembers the last pairing
+link, can paste one from the clipboard or receive it via *Share → Decline*, opens
+file inputs (attachments) with the system picker, sends links to other hosts to
+the browser, walks the WebView history on Back, and — for the self-signed HTTPS
+listener — shows a confirmation dialog (or use the installed Decline CA and get
+no dialog at all). It does not run any agent code: the agent stays on the
+desktop, same as in a phone browser.
+
+Build without Gradle (uses the Android SDK build-tools directly, no network):
+
+```bash
+cd apps/decline-android
+./scripts/build-apk.sh            # -> build/decline-android.apk (debug-signed)
+./scripts/build-apk.sh --install  # same, then adb install -r
+```
+
+Needs `ANDROID_HOME` (or `~/Android/Sdk`, build-tools + a platform) and a JDK
+(`JAVA_HOME`, `~/.local/opt/jdk-*`, `~/.jdks/*` or `javac` on PATH). The same
+project also opens in Android Studio (`settings.gradle.kts`, AGP 8.7;
+`java` sources only, no AndroidX dependencies).
+
 ## Building (Fedora, x86_64)
 
 Prerequisites (once):
@@ -229,6 +280,7 @@ The repack script reuses the payload of the rpm Tauri produced, disables post-in
 | `sidecar/feature-flags.ts` | `CLINE_PROVIDER_STAGE` override |
 | `sidecar/mobile-access.ts` | LAN web client settings (`mobile-access.json`), pairing token, LAN links |
 | `sidecar/mobile-web.ts` | serves the built web UI to a paired device (token gate, cookie, injected transport) |
+| `sidecar/mobile-tls.ts` | local CA + leaf certificates for the HTTPS listener (openssl) |
 | `webview/components/views/settings/mobile-view.tsx` | Settings → Mobile access (toggle, pairing links, QR) |
 | `webview/lib/mobile-access.ts`, `webview/lib/mobile-client.ts` | pairing link helpers, mobile-client flag |
 | `webview/lib/vendor/qrcode-generator.*` | vendored QR encoder (MIT) for the pairing QR code |
@@ -238,6 +290,7 @@ The repack script reuses the payload of the rpm Tauri produced, disables post-in
 | `webview/lib/i18n.ts`, `webview/lib/locale-ru.ts`, `webview/lib/dom-translate.ts` | localization + DOM pass |
 | `webview/components/views/settings/cline-import-section.tsx` | import card |
 | `webview/components/views/settings/provider-definition-editor.tsx`, `model-capability-chips.tsx`, `model-capabilities.ts` | provider definition and per-model capabilities UI |
+| `apps/decline-android/` (repo root) | native Android WebView client for the mobile web page (+ `scripts/build-apk.sh`) |
 | `DECLINE.md` (repo root) | this file |
 
 ## Known limitations
@@ -246,5 +299,5 @@ The repack script reuses the payload of the rpm Tauri produced, disables post-in
 - Automatic updates are disabled on purpose; install a new rpm to upgrade.
 - The marketplace catalog is still the upstream one (GitHub Pages); only cline.bot account/cloud/connector surfaces are retired.
 - `evals/cline-bench` is an upstream git submodule and is not populated in a default checkout.
-- The mobile web client is plain `http://` on the LAN: no push notifications, no service worker/offline, no PWA install prompt and no clipboard API without HTTPS (see the mobile section).
+- The mobile web client defaults to plain `http://` on the LAN; enable *Serve over HTTPS* (self-signed local CA) for a secure context (notifications, service worker/offline, PWA install, clipboard). Push notifications still need a service worker + a push service, neither of which Decline provides.
 

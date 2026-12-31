@@ -93,7 +93,11 @@ export function MobileAccessContent() {
 	}, [load]);
 
 	const update = useCallback(
-		async (patch: { enabled?: boolean; regenerate_token?: boolean }) => {
+		async (patch: {
+			enabled?: boolean;
+			regenerate_token?: boolean;
+			tls?: boolean;
+		}) => {
 			setBusy(true);
 			try {
 				setInfo(
@@ -151,58 +155,95 @@ export function MobileAccessContent() {
 				</div>
 
 				{info?.enabled ? (
-					<div className="border-b py-4">
-						<p className="text-sm font-medium text-foreground">
-							{t("Pairing link")}
-						</p>
-						{links.length > 0 ? (
-							<ul className="mt-2 flex flex-col gap-2">
-								{links.map((url) => (
-									<li
-										className="flex flex-col gap-2 rounded-md border px-3 py-2 sm:flex-row sm:items-center"
-										key={url}
-									>
+					<>
+						<div className="flex items-start justify-between gap-5 border-b py-4">
+							<div className="flex flex-col gap-1">
+								<p className="text-base font-semibold text-foreground">
+									{t("Serve over HTTPS")}
+								</p>
+								<p className="text-sm text-muted-foreground">
+									{t(
+										"Encrypts the connection with a certificate made on this computer. Browsers then treat the page as secure: notifications, clipboard and installing it as an app work.",
+									)}
+								</p>
+							</div>
+							<Switch
+								aria-label={t("Serve over HTTPS")}
+								checked={info.tls === true}
+								disabled={busy || !info}
+								onCheckedChange={(checked) => void update({ tls: checked })}
+							/>
+						</div>
+						{info.tls ? (
+							<div className="border-b py-4">
+								<p className="text-sm text-muted-foreground">
+									{t(
+										"The phone has to trust the local Decline certificate once. Open the link below and install the downloaded file (Android: Settings → Security → Encryption & credentials → Install a certificate → CA certificate).",
+									)}
+								</p>
+								{info.caCertificateUrl ? (
+									<div className="mt-2 flex items-center gap-2 rounded-md border px-3 py-2">
 										<code className="min-w-0 flex-1 break-all font-mono text-xs">
-											{url}
+											{info.caCertificateUrl}
 										</code>
-										<div className="flex shrink-0 items-center gap-2">
-											<CopyButton url={url} />
-											{url === primary ? (
-												<span className="text-xs text-muted-foreground">
-													{t("recommended")}
-												</span>
-											) : null}
-										</div>
-									</li>
-								))}
-							</ul>
-						) : (
-							<p className="mt-2 text-sm text-muted-foreground">
-								{t("No pairing token yet.")}
+										<CopyButton url={info.caCertificateUrl} />
+									</div>
+								) : null}
+							</div>
+						) : null}
+						<div className="border-b py-4">
+							<p className="text-sm font-medium text-foreground">
+								{t("Pairing link")}
 							</p>
-						)}
-						{/* A QR with the loopback link is useless on a phone: it only
+							{links.length > 0 ? (
+								<ul className="mt-2 flex flex-col gap-2">
+									{links.map((url) => (
+										<li
+											className="flex flex-col gap-2 rounded-md border px-3 py-2 sm:flex-row sm:items-center"
+											key={url}
+										>
+											<code className="min-w-0 flex-1 break-all font-mono text-xs">
+												{url}
+											</code>
+											<div className="flex shrink-0 items-center gap-2">
+												<CopyButton url={url} />
+												{url === primary ? (
+													<span className="text-xs text-muted-foreground">
+														{t("recommended")}
+													</span>
+												) : null}
+											</div>
+										</li>
+									))}
+								</ul>
+							) : (
+								<p className="mt-2 text-sm text-muted-foreground">
+									{t("No pairing token yet.")}
+								</p>
+							)}
+							{/* A QR with the loopback link is useless on a phone: it only
 						    decodes to a working link once the sidecar listens on the
 						    LAN (i.e. after the restart below). */}
-						{primary && !needsRestartForLan(info) ? (
-							<PairingQr url={primary} />
-						) : null}
-						<div className="mt-3 flex flex-wrap items-center gap-2">
-							<Button
-								disabled={busy || !info}
-								onClick={() => void update({ regenerate_token: true })}
-								size="sm"
-								type="button"
-								variant="secondary"
-							>
-								<RefreshCw className="size-3.5" />
-								{t("New pairing token")}
-							</Button>
-							<span className="text-xs text-muted-foreground">
-								{t("Paired devices will have to open the new link.")}
-							</span>
+							{primary && !needsRestartForLan(info) ? (
+								<PairingQr url={primary} />
+							) : null}
+							<div className="mt-3 flex flex-wrap items-center gap-2">
+								<Button
+									disabled={busy || !info}
+									onClick={() => void update({ regenerate_token: true })}
+									size="sm"
+									type="button"
+									variant="secondary"
+								>
+									<RefreshCw className="size-3.5" />
+									{t("New pairing token")}
+								</Button>
+								<span className="text-xs text-muted-foreground">
+									{t("Paired devices will have to open the new link.")}
+								</span>
+							</div>
 						</div>
-					</div>
+					</>
 				) : null}
 
 				{info && needsRestartForLan(info) ? (

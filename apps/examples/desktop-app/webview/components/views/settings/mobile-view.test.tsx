@@ -12,6 +12,10 @@ vi.mock("@/lib/desktop-client", () => ({ desktopClient: { invoke } }));
 const disabled: MobileAccessInfo = {
 	enabled: false,
 	token: "",
+	tls: false,
+	tlsActive: false,
+	tlsPort: 3127,
+	caCertificateUrl: "",
 	port: 3126,
 	loopbackUrl: "",
 	urls: [],
@@ -23,6 +27,10 @@ const disabled: MobileAccessInfo = {
 const enabledLan: MobileAccessInfo = {
 	enabled: true,
 	token: "tok",
+	tls: false,
+	tlsActive: false,
+	tlsPort: 3127,
+	caCertificateUrl: "https://192.168.1.5:3127/ca.crt",
 	port: 3126,
 	loopbackUrl: "http://127.0.0.1:3126/?token=tok",
 	urls: ["http://192.168.1.5:3126/?token=tok"],
@@ -131,6 +139,36 @@ describe("MobileAccessContent", () => {
 		expect(invoke).toHaveBeenCalledWith("set_mobile_access", {
 			regenerate_token: true,
 		});
+	});
+
+	it("turns on HTTPS and shows where the phone downloads the local CA certificate", async () => {
+		const tlsInfo: MobileAccessInfo = {
+			...enabledLan,
+			tls: true,
+			tlsActive: true,
+			urls: ["https://192.168.1.5:3127/?token=tok"],
+		};
+		invoke.mockImplementation(async (command: string) => {
+			if (command === "get_mobile_access") return enabledLan;
+			if (command === "set_mobile_access") return tlsInfo;
+			throw new Error(`unexpected command ${command}`);
+		});
+
+		await render();
+		const httpsSwitch = container.querySelector<HTMLElement>(
+			'[role="switch"][aria-label="Serve over HTTPS"]',
+		);
+		expect(httpsSwitch).not.toBeNull();
+
+		await act(async () => {
+			httpsSwitch?.click();
+		});
+
+		expect(invoke).toHaveBeenCalledWith("set_mobile_access", { tls: true });
+		expect(container.textContent).toContain(
+			"https://192.168.1.5:3127/?token=tok",
+		);
+		expect(container.textContent).toContain("https://192.168.1.5:3127/ca.crt");
 	});
 
 	it("surfaces sidecar errors", async () => {

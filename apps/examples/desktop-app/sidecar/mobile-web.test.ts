@@ -156,6 +156,19 @@ describe("mobile web app handler", () => {
 		);
 	});
 
+	it("marks the pairing cookie Secure and injects wss:// on the HTTPS listener", async () => {
+		const response = await handler()(
+			new Request(`https://192.168.1.5:3127/?token=${TOKEN}`),
+			new URL(`https://192.168.1.5:3127/?token=${TOKEN}`),
+		);
+
+		expect(response?.status).toBe(200);
+		expect(response?.headers.get("set-cookie")).toContain("; Secure");
+		expect(await response?.text()).toContain(
+			`"wss://192.168.1.5:3127/transport?approval_token=${APPROVAL}"`,
+		);
+	});
+
 	it("keeps ws:// over plain http on the LAN", async () => {
 		const response = await handler()(
 			new Request(`http://192.168.1.5:3126/?token=${TOKEN}`),

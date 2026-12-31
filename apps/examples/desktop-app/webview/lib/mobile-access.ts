@@ -5,6 +5,14 @@
 export type MobileAccessInfo = {
 	enabled: boolean;
 	token: string;
+	/** HTTPS is enabled: LAN pairing links use `https://` on `tlsPort`. */
+	tls: boolean;
+	/** True when the HTTPS listener is up right now. */
+	tlsActive: boolean;
+	/** Port of the HTTPS listener (beside the plain HTTP `port`). */
+	tlsPort: number;
+	/** Where a phone downloads the local CA certificate to trust it. */
+	caCertificateUrl: string;
 	port: number;
 	/** Pairing link for this machine (loopback; works over `adb reverse`). */
 	loopbackUrl: string;

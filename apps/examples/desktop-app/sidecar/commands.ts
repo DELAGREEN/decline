@@ -2950,18 +2950,34 @@ export async function handleCommand(
 		const info = updateMobileAccessSettings({
 			enabled: typeof args?.enabled === "boolean" ? args.enabled : undefined,
 			regenerateToken: args?.regenerate_token === true,
+			tls: typeof args?.tls === "boolean" ? args.tls : undefined,
 		});
+		const restore = () => writeMobileAccessSettings(previous);
 		// Bind/unbind the LAN listener right away so the pairing link and the QR
 		// code show up without restarting the app.
 		if (ctx.setSidecarLanExposed) {
 			const rebound = await ctx.setSidecarLanExposed(info.enabled);
 			if (!rebound) {
-				writeMobileAccessSettings({
-					enabled: previous.enabled,
-					token: previous.token,
-				});
+				restore();
 				throw new Error(
 					"Could not open the LAN listener; the previous mobile access setting was restored.",
+				);
+			}
+		}
+		// The HTTPS listener for the paired-device page follows the setting:
+		// on only while mobile access is enabled with TLS.
+		if (ctx.setSidecarTlsEnabled) {
+			const tlsStarted = await ctx.setSidecarTlsEnabled(
+				info.enabled && info.tls,
+			);
+			if (!tlsStarted) {
+				restore();
+				if (ctx.setSidecarLanExposed) {
+					await ctx.setSidecarLanExposed(previous.enabled);
+				}
+				await ctx.setSidecarTlsEnabled(previous.enabled && previous.tls);
+				throw new Error(
+					"Could not start the HTTPS listener (is openssl installed, and is the port free?); the previous mobile access setting was restored.",
 				);
 			}
 		}

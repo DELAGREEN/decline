@@ -9,13 +9,13 @@ import {
 import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { resolveClineDataDir } from "@cline/shared/storage";
-import { SIDECAR_HOST, SIDECAR_PORT } from "./types";
+import { SIDECAR_HOST, SIDECAR_PORT, SIDECAR_TLS_PORT } from "./types";
 
 /**
  * Persistent "mobile access" configuration for the LAN web client.
  *
  * Stored in `<data dir>/settings/mobile-access.json`:
- *   { "enabled": boolean, "token": string }
+ *   { "enabled": boolean, "token": string, "tls": boolean }
  *
  * `enabled` is also read by the Tauri shell at launch to decide whether the
  * sidecar should bind to the LAN (`CLINE_SIDECAR_HOST=0.0.0.0`) and where the
@@ -30,11 +30,21 @@ export const MOBILE_TOKEN_ENV = "CLINE_SIDECAR_MOBILE_TOKEN";
 export type MobileAccessSettings = {
 	enabled: boolean;
 	token: string;
+	/** Serve the paired-device page over HTTPS (self-signed local CA). */
+	tls: boolean;
 };
 
 export type MobileAccessInfo = {
 	enabled: boolean;
 	token: string;
+	/** HTTPS is on: pairing links use `https://` on `tlsPort`. */
+	tls: boolean;
+	/** True when the HTTPS listener is up right now. */
+	tlsActive: boolean;
+	/** Port of the HTTPS listener (beside the plain HTTP `port`). */
+	tlsPort: number;
+	/** Where a phone downloads the local CA certificate to trust it. */
+	caCertificateUrl: string;
 	port: number;
 	/** Pairing link for this machine (loopback works over `adb reverse`). */
 	loopbackUrl: string;
@@ -60,13 +70,14 @@ export function readMobileAccessSettings(): MobileAccessSettings {
 	try {
 		const parsed = JSON.parse(
 			readFileSync(mobileAccessSettingsPath(), "utf8"),
-		) as { enabled?: unknown; token?: unknown };
+		) as { enabled?: unknown; token?: unknown; tls?: unknown };
 		return {
 			enabled: parsed.enabled === true,
 			token: typeof parsed.token === "string" ? parsed.token : "",
+			tls: parsed.tls === true,
 		};
 	} catch {
-		return { enabled: false, token: "" };
+		return { enabled: false, token: "", tls: false };
 	}
 }
 
@@ -78,7 +89,12 @@ export function writeMobileAccessSettings(
 	mkdirSync(dirname(filePath), { recursive: true });
 	writeFileSync(
 		tempPath,
-		`${JSON.stringify({ enabled: settings.enabled, token: settings.token }, null, 2)}\n`,
+		`${JSON.stringify(
+			{ enabled: settings.enabled, token: settings.token, tls: settings.tls },
+			null,
+			2,
+		)}
+`,
 		"utf8",
 	);
 	renameSync(tempPath, filePath);
@@ -97,6 +113,23 @@ let runtimeLanExposed: boolean | null = null;
 
 export function setRuntimeLanExposed(exposed: boolean | null): void {
 	runtimeLanExposed = exposed;
+}
+
+/**
+ * Runtime TLS listener state, mirroring `runtimeLanExposed`: `null` falls back
+ * to the persisted setting (launch-time), `true`/`false` is the listener as it
+ * is bound right now.
+ */
+let runtimeTlsActive: boolean | null = null;
+
+export function setRuntimeTlsActive(active: boolean | null): void {
+	runtimeTlsActive = active;
+}
+
+export function isTlsActive(): boolean {
+	if (runtimeTlsActive !== null) return runtimeTlsActive;
+	const settings = readMobileAccessSettings();
+	return settings.enabled && settings.tls;
 }
 
 export function isLanExposed(host?: string): boolean {
@@ -124,21 +157,38 @@ export function mobileAccessUrl(
 	host: string,
 	port: number,
 	token: string,
+	tls = false,
 ): string {
-	return `http://${host}:${port}/?token=${encodeURIComponent(token)}`;
+	return `${tls ? "https" : "http"}://${host}:${port}/?token=${encodeURIComponent(token)}`;
 }
 
 export function getMobileAccessInfo(): MobileAccessInfo {
 	const settings = readMobileAccessSettings();
 	const token = settings.token;
+	const tls = settings.tls;
+	const lanAddresses = listLanAddresses();
 	return {
 		enabled: settings.enabled,
 		token,
+		tls,
+		tlsActive: isTlsActive(),
+		tlsPort: SIDECAR_TLS_PORT,
+		caCertificateUrl:
+			lanAddresses.length > 0
+				? `https://${lanAddresses[0]}:${SIDECAR_TLS_PORT}/ca.crt`
+				: "",
 		port: SIDECAR_PORT,
+		// Loopback stays plain http: `localhost` is a secure context already
+		// and the `adb reverse` workflow does not need a certificate.
 		loopbackUrl: token ? mobileAccessUrl("127.0.0.1", SIDECAR_PORT, token) : "",
 		urls: token
-			? listLanAddresses().map((address) =>
-					mobileAccessUrl(address, SIDECAR_PORT, token),
+			? lanAddresses.map((address) =>
+					mobileAccessUrl(
+						address,
+						tls ? SIDECAR_TLS_PORT : SIDECAR_PORT,
+						token,
+						tls,
+					),
 				)
 			: [],
 		lanExposed: isLanExposed(),
@@ -150,6 +200,7 @@ export function getMobileAccessInfo(): MobileAccessInfo {
 export type MobileAccessPatch = {
 	enabled?: boolean;
 	regenerateToken?: boolean;
+	tls?: boolean;
 };
 
 /**
@@ -167,6 +218,7 @@ export function updateMobileAccessSettings(
 			patch.regenerateToken || !current.token
 				? generateMobileAccessToken()
 				: current.token,
+		tls: typeof patch.tls === "boolean" ? patch.tls : current.tls,
 	};
 	writeMobileAccessSettings(next);
 	return getMobileAccessInfo();

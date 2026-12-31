@@ -62,6 +62,7 @@ import {
 	buildModelPickerData,
 	type ModelPickerData,
 } from "@/lib/featured-models";
+import { normalizeHiddenProviderIds } from "@/lib/hidden-providers";
 import {
 	imageAttachmentMediaType,
 	isSupportedImageAttachment,
@@ -69,6 +70,7 @@ import {
 import {
 	MODEL_SELECTION_CHANGED_EVENT,
 	type ModelSelectionChangedDetail,
+	normalizeModelSelection,
 	readModelSelectionStorageFromWindow,
 	readReasoningSelectionStorageFromWindow,
 	writeModelSelectionStorageToWindow,
@@ -1857,6 +1859,7 @@ const ModelSelector = memo(function ModelSelector({
 		"loading" | "catalog" | "fallback"
 	>("loading");
 	const [enabledProviderIds, setEnabledProviderIds] = useState<string[]>([]);
+	const [hiddenProviderIds, setHiddenProviderIds] = useState<string[]>([]);
 	const [providerNames, setProviderNames] = useState<Record<string, string>>(
 		{},
 	);
@@ -1961,6 +1964,14 @@ const ModelSelector = memo(function ModelSelector({
 			) {
 				continue;
 			}
+			if (
+				hiddenProviderIds.includes(providerId) &&
+				// A session that already talks to this provider must stay
+				// visible and selectable, not silently switch.
+				providerId !== normalizedProvider
+			) {
+				continue;
+			}
 			next[providerId] = providerModels[providerId] ?? [];
 		}
 		return next;
@@ -1968,6 +1979,7 @@ const ModelSelector = memo(function ModelSelector({
 		allowedProviderIds,
 		clineRemoved,
 		enabledProviderIds,
+		hiddenProviderIds,
 		includeCloudModels,
 		normalizedProvider,
 		providerModels,
@@ -2274,10 +2286,135 @@ const ModelSelector = memo(function ModelSelector({
 		if (includeCloudModels) return;
 		try {
 			writeModelSelectionStorageToWindow(lastSelection);
+			// Share the selection with every client of this install (the paired
+			// phone/browser has its own localStorage).
+			void desktopClient
+				.invoke("set_model_selection", { modelSelection: lastSelection })
+				.catch(() => undefined);
 		} catch {
 			// Ignore localStorage persistence failures.
 		}
 	}, [includeCloudModels, lastSelection]);
+
+	// The last chosen provider/model is shared across clients of this install
+	// (a phone has its own localStorage, so without this it starts new chats on
+	// whichever provider the catalog lists first). Pick the desktop's selection
+	// up on mount and publish the window-local value once (migration).
+	useEffect(() => {
+		if (includeCloudModels) {
+			return;
+		}
+		const local = readModelSelectionStorageFromWindow();
+		let cancelled = false;
+		void (async () => {
+			try {
+				const result = await desktopClient.invoke<{
+					modelSelection?: unknown;
+				}>("get_model_selection", {});
+				if (cancelled) {
+					return;
+				}
+				const shared = normalizeModelSelection(result?.modelSelection);
+				const sharedEmpty =
+					!shared.lastProvider &&
+					Object.keys(shared.lastModelByProvider).length === 0;
+				const localEmpty =
+					!local.lastProvider &&
+					Object.keys(local.lastModelByProvider).length === 0;
+				if (!sharedEmpty) {
+					setLastSelection(shared);
+					writeModelSelectionStorageToWindow(shared);
+					return;
+				}
+				if (!localEmpty) {
+					await desktopClient.invoke("set_model_selection", {
+						modelSelection: local,
+					});
+				}
+			} catch {
+				// Keep the cached selection when the sidecar cannot answer.
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [includeCloudModels]);
+
+	// Selections can change from another client (the paired phone); refetch the
+	// shared value whenever this window regains focus so both stay in sync.
+	useEffect(() => {
+		if (includeCloudModels) {
+			return;
+		}
+		const refreshSharedSelection = () => {
+			void (async () => {
+				try {
+					const result = await desktopClient.invoke<{
+						modelSelection?: unknown;
+					}>("get_model_selection", {});
+					const shared = normalizeModelSelection(result?.modelSelection);
+					if (
+						!shared.lastProvider &&
+						Object.keys(shared.lastModelByProvider).length === 0
+					) {
+						return;
+					}
+					writeModelSelectionStorageToWindow(shared);
+					setLastSelection((current) =>
+						JSON.stringify(current) === JSON.stringify(shared)
+							? current
+							: shared,
+					);
+				} catch {
+					// Keep the current selection when the sidecar cannot answer.
+				}
+			})();
+		};
+		window.addEventListener("focus", refreshSharedSelection);
+		return () => window.removeEventListener("focus", refreshSharedSelection);
+	}, [includeCloudModels]);
+
+	// Providers hidden from the pickers are shared across clients (paired
+	// phone included); fetch the list on mount and keep it fresh on focus.
+	useEffect(() => {
+		if (includeCloudModels) {
+			return;
+		}
+		let cancelled = false;
+		void (async () => {
+			try {
+				const result = await desktopClient.invoke<{
+					providerIds?: unknown;
+				}>("get_hidden_providers", {});
+				if (!cancelled) {
+					setHiddenProviderIds(normalizeHiddenProviderIds(result?.providerIds));
+				}
+			} catch {
+				// Keep the current list when the sidecar cannot answer.
+			}
+		})();
+		const refresh = () => {
+			void (async () => {
+				try {
+					const result = await desktopClient.invoke<{
+						providerIds?: unknown;
+					}>("get_hidden_providers", {});
+					if (!cancelled) {
+						setHiddenProviderIds(
+							normalizeHiddenProviderIds(result?.providerIds),
+						);
+					}
+				} catch {
+					// Keep the current list.
+				}
+			})();
+		};
+		window.addEventListener("focus", refresh);
+		return () => {
+			cancelled = true;
+			window.removeEventListener("focus", refresh);
+		};
+	}, [includeCloudModels]);
 
 	// A selection made mid-turn waits for the turn to end.
 	const [pendingSelection, setPendingSelection] =

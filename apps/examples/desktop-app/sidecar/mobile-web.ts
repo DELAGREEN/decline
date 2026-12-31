@@ -110,7 +110,20 @@ function webSocketEndpoint(
 	approvalToken: string,
 ): string {
 	const host = req.headers.get("host")?.trim() || url.host;
-	const endpoint = new URL(`ws://${host}/transport`);
+	// Behind a TLS reverse proxy (Tailscale Serve, Caddy, nginx) the browser
+	// talks `https://` while the sidecar itself still sees a plain HTTP
+	// request; `X-Forwarded-Proto` tells us the external scheme so the
+	// injected transport uses `wss://` (a `ws://` on an https page would be
+	// blocked as mixed content).
+	const forwardedScheme = req.headers
+		.get("x-forwarded-proto")
+		?.trim()
+		.toLowerCase();
+	const secure =
+		url.protocol === "https:" ||
+		forwardedScheme === "https" ||
+		forwardedScheme?.includes("https") === true;
+	const endpoint = new URL(`${secure ? "wss" : "ws"}://${host}/transport`);
 	endpoint.searchParams.set("approval_token", approvalToken);
 	return endpoint.toString();
 }

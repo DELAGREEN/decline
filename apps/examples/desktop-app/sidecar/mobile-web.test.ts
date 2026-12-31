@@ -139,4 +139,33 @@ describe("mobile web app handler", () => {
 
 		expect(response).toBeNull();
 	});
+
+	it("injects wss:// when served behind a TLS proxy", async () => {
+		const response = await handler()(
+			new Request(`http://192.168.1.5:3126/?token=${TOKEN}`, {
+				headers: { "x-forwarded-proto": "https" },
+			}),
+			new URL(`http://192.168.1.5:3126/?token=${TOKEN}`),
+		);
+
+		expect(response?.status).toBe(200);
+		const body = await response?.text();
+		// The endpoint is JSON-inlined into the bootstrap snippet.
+		expect(body).toContain(
+			`"wss://192.168.1.5:3126/transport?approval_token=${APPROVAL}"`,
+		);
+	});
+
+	it("keeps ws:// over plain http on the LAN", async () => {
+		const response = await handler()(
+			new Request(`http://192.168.1.5:3126/?token=${TOKEN}`),
+			new URL(`http://192.168.1.5:3126/?token=${TOKEN}`),
+		);
+
+		expect(response?.status).toBe(200);
+		const body = await response?.text();
+		expect(body).toContain(
+			`"ws://192.168.1.5:3126/transport?approval_token=${APPROVAL}"`,
+		);
+	});
 });

@@ -144,6 +144,7 @@ import {
 	isCloudAgentsEnabled,
 	refreshDesktopFeatureFlags,
 } from "./feature-flags";
+import { readHiddenProviders, toggleHiddenProvider } from "./hidden-providers";
 import { getHubStatus, restartHub } from "./hub-admin";
 import { isHubIndependentCommand } from "./hub-startup";
 import {
@@ -171,6 +172,7 @@ import {
 	updateMobileAccessSettings,
 	writeMobileAccessSettings,
 } from "./mobile-access";
+import { readModelSelection, writeModelSelection } from "./model-selection";
 import {
 	cancelProviderOAuthLogin,
 	runCancellableProviderOAuthLogin,
@@ -2977,6 +2979,37 @@ export async function handleCommand(
 			);
 		}
 		return { folders: writeSessionFolders(args?.folders) };
+	}
+
+	// ── Last chosen provider/model (shared by all clients of this install) ──
+	if (command === "get_model_selection") {
+		return { modelSelection: readModelSelection() };
+	}
+	if (command === "set_model_selection") {
+		if (!options?.connection?.data?.canApproveTools) {
+			throw new Error(
+				"changing the model selection requires a trusted desktop connection",
+			);
+		}
+		return { modelSelection: writeModelSelection(args?.modelSelection) };
+	}
+
+	// ── Providers hidden from the chat pickers (kept in Settings) ──────
+	if (command === "get_hidden_providers") {
+		return { providerIds: readHiddenProviders() };
+	}
+	if (command === "set_provider_hidden") {
+		if (!options?.connection?.data?.canApproveTools) {
+			throw new Error(
+				"changing hidden providers requires a trusted desktop connection",
+			);
+		}
+		return {
+			providerIds: toggleHiddenProvider(
+				args?.providerId,
+				args?.hidden === true,
+			),
+		};
 	}
 
 	// ── Session import from other coding tools ────────────────────────

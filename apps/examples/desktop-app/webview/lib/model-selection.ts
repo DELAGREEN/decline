@@ -19,6 +19,25 @@ function sanitizeStringRecord(value: unknown): Record<string, string> {
 	);
 }
 
+/**
+ * Validates any selection payload (local storage or the shared desktop
+ * profile), dropping malformed pieces.
+ */
+export function normalizeModelSelection(value: unknown): ModelSelectionStorage {
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		return { lastProvider: "", lastModelByProvider: {} };
+	}
+	const shaped = value as {
+		lastProvider?: unknown;
+		lastModelByProvider?: unknown;
+	};
+	return {
+		lastProvider:
+			typeof shaped.lastProvider === "string" ? shaped.lastProvider.trim() : "",
+		lastModelByProvider: sanitizeStringRecord(shaped.lastModelByProvider),
+	};
+}
+
 export function parseModelSelectionStorage(
 	raw: string | null,
 ): ModelSelectionStorage {
@@ -35,22 +54,16 @@ export function parseModelSelectionStorage(
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 			return empty;
 		}
-
 		const shaped = parsed as {
 			lastProvider?: unknown;
 			lastModelByProvider?: unknown;
 		};
 
 		if ("lastProvider" in shaped || "lastModelByProvider" in shaped) {
-			return {
-				lastProvider:
-					typeof shaped.lastProvider === "string"
-						? shaped.lastProvider.trim()
-						: "",
-				lastModelByProvider: sanitizeStringRecord(shaped.lastModelByProvider),
-			};
+			return normalizeModelSelection(shaped);
 		}
 
+		// Legacy format: the record was the whole stored value.
 		return {
 			lastProvider: "",
 			lastModelByProvider: sanitizeStringRecord(parsed),

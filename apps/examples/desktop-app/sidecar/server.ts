@@ -238,6 +238,8 @@ export function startServer(
 	if (!BunRuntime) {
 		throw new Error("sidecar must be run with Bun");
 	}
+	// Capture the narrowed reference so the closures below see a concrete value.
+	const runtime = BunRuntime;
 
 	const wsHandler = createWebSocketHandler(ctx);
 	const bind = (
@@ -245,7 +247,7 @@ export function startServer(
 		port: number,
 		lanExposed: boolean,
 	): SidecarHttpServer =>
-		BunRuntime.serve({
+		runtime.serve({
 			hostname,
 			port,
 			// `undefined` mobileWeb keeps the persisted settings/env lookup; the

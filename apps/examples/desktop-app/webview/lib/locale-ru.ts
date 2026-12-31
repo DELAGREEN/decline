@@ -294,6 +294,9 @@ export const RU_STRINGS: Record<string, string> = {
 	"Provider ID": "ID провайдера",
 	"Provider Name": "Имя провайдера",
 	"Provider Definition": "Определение провайдера",
+	"Show in provider lists": "Показывать в списках провайдеров",
+	"Hides this provider from the chat provider/model pickers. It stays here in Settings so you can turn it back on.":
+		"Скрывает этого провайдера из выбора провайдера/модели в чате. Он остаётся здесь в Настройках, чтобы вы могли вернуть его обратно.",
 	"Provider Capabilities": "Возможности провайдера",
 	"Base URL": "Базовый URL",
 	"Default Model": "Модель по умолчанию",

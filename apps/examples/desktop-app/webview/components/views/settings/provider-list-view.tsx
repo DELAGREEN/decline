@@ -30,7 +30,8 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useOAuthUserCode } from "@/hooks/use-oauth-user-code";
-import { openExternalUrl } from "@/lib/desktop-client";
+import { desktopClient, openExternalUrl } from "@/lib/desktop-client";
+import { normalizeHiddenProviderIds } from "@/lib/hidden-providers";
 import {
 	getProviderAuthKind,
 	isProviderConnected,
@@ -631,6 +632,41 @@ export function ProviderDetailContent({
 	} | null>(null);
 	const [favoriteModels, setFavoriteModels] = useState(readFavoriteModels);
 	const copiedModelTimeoutRef = useRef<number | undefined>(undefined);
+	// "Show in provider lists" — the hidden set is shared by every client, and
+	// Settings keeps showing the provider so it can be turned back on here.
+	const [hiddenProviderIds, setHiddenProviderIds] = useState<string[]>([]);
+	const [hiddenStateLoaded, setHiddenStateLoaded] = useState(false);
+	useEffect(() => {
+		let cancelled = false;
+		void (async () => {
+			try {
+				const result = await desktopClient.invoke<{
+					providerIds?: unknown;
+				}>("get_hidden_providers", {});
+				if (!cancelled) {
+					setHiddenProviderIds(normalizeHiddenProviderIds(result?.providerIds));
+				}
+			} catch {
+				// Keep the current list when the sidecar cannot answer.
+			} finally {
+				if (!cancelled) setHiddenStateLoaded(true);
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+	const providerHidden = hiddenProviderIds.includes(provider.id);
+	const setProviderHidden = (hidden: boolean) => {
+		setHiddenProviderIds((current) =>
+			hidden
+				? [...new Set([...current, provider.id])]
+				: current.filter((id) => id !== provider.id),
+		);
+		void desktopClient
+			.invoke("set_provider_hidden", { providerId: provider.id, hidden })
+			.catch(() => undefined);
+	};
 
 	const authKind = getProviderAuthKind(provider);
 	const connected = isProviderConnected(provider);
@@ -1036,6 +1072,25 @@ export function ProviderDetailContent({
 						</Button>
 					) : null}
 				</div>
+
+				{hiddenStateLoaded ? (
+					<div className="mb-6 flex max-w-344 items-center justify-between gap-5 rounded-lg border px-4 py-3">
+						<div className="min-w-0">
+							<p className="text-sm font-medium text-foreground">
+								Show in provider lists
+							</p>
+							<p className="text-xs text-muted-foreground">
+								Hides this provider from the chat provider/model pickers. It
+								stays here in Settings so you can turn it back on.
+							</p>
+						</div>
+						<Switch
+							aria-label="Show in provider lists"
+							checked={!providerHidden}
+							onCheckedChange={(checked) => setProviderHidden(!checked)}
+						/>
+					</div>
+				) : null}
 
 				{definitionSection}
 				{connectionSection}
